@@ -486,6 +486,17 @@ struct MacBlockTextEditor: NSViewRepresentable {
             if text.isEmpty { view.clearVoicePreview() } else { view.showVoicePreview(text) }
             return true
         }
+        documentUndoController?.activeEditorCaretOffset = { [weak coordinator = context.coordinator, weak view] in
+            guard let coordinator, let view else { return nil }
+            let caret = view.showsVoicePreview && view.hasMarkedText()
+                ? view.markedRange().location
+                : view.selectedRange().location
+            return modelCharacterOffset(
+                of: caret,
+                in: view.textStorageExcludingVoicePreview,
+                baseBold: coordinator.parent.bold
+            )
+        }
         return view
     }
 
@@ -1658,6 +1669,14 @@ struct IOSBlockTextEditorView: UIViewRepresentable {
             guard let tv else { return false }
             if text.isEmpty { tv.clearVoicePreview() } else { tv.showVoicePreview(text) }
             return true
+        }
+        documentUndoController?.activeEditorCaretOffset = { [weak coordinator = context.coordinator, weak tv] in
+            guard let coordinator, let tv else { return nil }
+            return modelCharacterOffset(
+                of: tv.voicePreviewStart ?? tv.selectedRange.location,
+                in: tv.textStorageExcludingVoicePreview,
+                baseBold: coordinator.parent.bold
+            )
         }
         // Build the keyboard accessory bar and host it on the UITextView. UIKit
         // shows this above the keyboard. SwiftUI's `.toolbar(placement: .keyboard)`

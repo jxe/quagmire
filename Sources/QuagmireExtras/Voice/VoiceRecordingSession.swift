@@ -25,8 +25,15 @@ public final class VoiceRecordingSession<Destination: Codable & Sendable> {
     private var activeLiveAudioURL: URL?
     private var activeDraftHandler: (@MainActor @Sendable (String) -> Void)?
     private var deferredRecoveryIDs: Set<UUID> = []
+    /// Bumped whenever a recording is cancelled or abandoned, so a stop
+    /// still in flight for it knows its answer is no longer wanted.
+    private var generation = 0
 
     public private(set) var isTransitioning = false
+    /// Whether the active recording belongs to a caller that inserts its own
+    /// transcript (a pinch), which only that caller may stop. The toolbar
+    /// button is disabled meanwhile.
+    public private(set) var isCallerOwnedRecording = false
     public private(set) var pendingRecovery: PendingVoiceRecording<Destination>?
     public var errorMessage: String?
 
@@ -103,12 +110,15 @@ public final class VoiceRecordingSession<Destination: Codable & Sendable> {
         }
     }
 
-    /// Starts the pinch-only live transcription path. Unlike ordinary toolbar
-    /// recording, this creates no recovery record and has no destination: the
-    /// caller owns the provisional UI and final insertion target. Its audio is
-    /// written only when there is a `transcribedStore` to keep it in.
+    /// Starts the pinch live transcription path, where the caller owns the
+    /// provisional UI and the final insertion and stops it with
+    /// `stopAndReturnTranscript`. With a `destination`, its audio is written
+    /// to the recovery store first, like a toolbar recording, so a failed or
+    /// abandoned transcription can be recovered there later. Without one, the
+    /// audio is written only when there is a `transcribedStore` to keep it in.
     @discardableResult
     public func startLiveTranscription(
+        destination: Destination? = nil,
         onDraft: @escaping @MainActor @Sendable (String) -> Void
     ) async -> Bool {
         guard !isTransitioning, state == .idle else { return false }
@@ -118,37 +128,56 @@ public final class VoiceRecordingSession<Destination: Codable & Sendable> {
         do {
             activeRecording = nil
             activeDelivery = nil
-            activeLiveAudioURL = try? transcribedStore?.newAudioURL(fileExtension: "m4a")
+            isCallerOwnedRecording = true
+            let audioURL: URL?
+            if let destination {
+                let recording = try recoveryStore.begin(destination: destination)
+                activeRecording = recording
+                audioURL = recoveryStore.audioURL(for: recording)
+            } else {
+                activeLiveAudioURL = try? transcribedStore?.newAudioURL(fileExtension: "m4a")
+                audioURL = activeLiveAudioURL
+            }
             try await recorder.startLiveTranscription(
-                savingAudioTo: activeLiveAudioURL,
+                savingAudioTo: audioURL,
                 onDraft: onDraft
             )
             errorMessage = nil
+            if state != .recording { isCallerOwnedRecording = false }
             return state == .recording
         } catch {
             recorder.cancel(discardingAudio: true)
             discardLiveAudio()
+            if let activeRecording {
+                try? FileManager.default.removeItem(at: recoveryStore.audioURL(for: activeRecording))
+                try? recoveryStore.remove(activeRecording)
+            }
             activeRecording = nil
             activeDelivery = nil
+            isCallerOwnedRecording = false
             errorMessage = error.localizedDescription
             return false
         }
     }
 
     public func stopAndDeliver() async {
-        guard !isTransitioning, state == .recording else { return }
+        guard !isTransitioning, !isCallerOwnedRecording, state == .recording else { return }
         isTransitioning = true
         let recording = activeRecording
         let delivery = activeDelivery ?? recoveryDelivery
+        let generation = self.generation
         activeDelivery = nil
         defer {
-            endDraft()
-            isTransitioning = false
+            if generation == self.generation {
+                endDraft()
+                isTransitioning = false
+            }
         }
 
         do {
             guard let recording else { throw VoiceRecordingSessionError.missingDestination }
             let transcript = try await recorder.stopAndTranscribe()
+            guard generation == self.generation else { return }
             try await deliver(transcript, recording.destination, using: delivery)
             keepAudio(
                 at: recoveryStore.audioURL(for: recording),
@@ -158,6 +187,7 @@ public final class VoiceRecordingSession<Destination: Codable & Sendable> {
             try recoveryStore.remove(recording)
             activeRecording = nil
         } catch {
+            guard generation == self.generation else { return }
             recorder.cancel(discardingAudio: false)
             if VoiceRecordingFailureDisposition(error: error) == .discard,
                let recording {
@@ -181,11 +211,19 @@ public final class VoiceRecordingSession<Destination: Codable & Sendable> {
         guard !isTransitioning, state == .recording else { return .failed }
         isTransitioning = true
         let recording = activeRecording
+        let generation = self.generation
         activeDelivery = nil
-        defer { isTransitioning = false }
+        defer {
+            if generation == self.generation {
+                isTransitioning = false
+                isCallerOwnedRecording = false
+            }
+        }
 
         do {
             let rawTranscript = try await recorder.stopAndTranscribe()
+            // Abandoned meanwhile: its audio is already left for recovery.
+            guard generation == self.generation else { return .failed }
             let transcript = rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !transcript.isEmpty else { throw VoiceRecordingSessionError.emptyTranscript }
             if let recording {
@@ -203,6 +241,7 @@ public final class VoiceRecordingSession<Destination: Codable & Sendable> {
             errorMessage = nil
             return .transcript(transcript)
         } catch {
+            guard generation == self.generation else { return .failed }
             recorder.cancel(discardingAudio: false)
             discardLiveAudio()
             let disposition = VoiceRecordingFailureDisposition(error: error)
@@ -227,15 +266,38 @@ public final class VoiceRecordingSession<Destination: Codable & Sendable> {
     }
 
     public func cancel() {
+        generation += 1
         recorder.cancel(discardingAudio: true)
         discardLiveAudio()
         endDraft()
         if let activeRecording {
+            try? FileManager.default.removeItem(at: recoveryStore.audioURL(for: activeRecording))
             try? recoveryStore.remove(activeRecording)
         }
         activeRecording = nil
         activeDelivery = nil
+        isCallerOwnedRecording = false
         isTransitioning = false
+    }
+
+    /// Gives up on the active recording or its transcription without losing
+    /// what was said: a recording that has a recovery record keeps its audio
+    /// there, to recover later. A stop still in flight answers `.failed` and
+    /// leaves the record alone.
+    public func abandon(reason: String) {
+        generation += 1
+        let recording = activeRecording
+        recorder.cancel(discardingAudio: false)
+        discardLiveAudio()
+        endDraft()
+        activeRecording = nil
+        activeDelivery = nil
+        isCallerOwnedRecording = false
+        isTransitioning = false
+        refreshPendingRecovery()
+        errorMessage = recording == nil
+            ? reason
+            : "\(reason) The audio was preserved and can be recovered later."
     }
 
     public func recoverPendingRecording() async {
@@ -282,6 +344,9 @@ public final class VoiceRecordingSession<Destination: Codable & Sendable> {
         recorder.unexpectedStopHandler = { [weak self] message in
             self?.handleUnexpectedStop(message)
         }
+        recorder.microphoneLostHandler = { [weak self] message in
+            self?.handleMicrophoneLost(message)
+        }
     }
 
     private func deliver(
@@ -321,11 +386,27 @@ public final class VoiceRecordingSession<Destination: Codable & Sendable> {
         handler?("")
     }
 
+    /// The microphone stopped mid-recording. A toolbar recording is stopped
+    /// and delivered with what was heard. A caller-owned one keeps going
+    /// until its caller stops it, with the message shown meanwhile.
+    private func handleMicrophoneLost(_ message: String) {
+        guard state == .recording, !isTransitioning else { return }
+        if isCallerOwnedRecording {
+            errorMessage = message
+            return
+        }
+        Task { @MainActor in
+            await stopAndDeliver()
+            if errorMessage == nil { errorMessage = message }
+        }
+    }
+
     private func handleUnexpectedStop(_ message: String) {
         discardLiveAudio()
         endDraft()
         activeRecording = nil
         activeDelivery = nil
+        isCallerOwnedRecording = false
         isTransitioning = false
         refreshPendingRecovery()
         errorMessage = message

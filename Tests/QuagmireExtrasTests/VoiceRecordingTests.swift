@@ -291,6 +291,113 @@ struct VoiceRecordingTests {
             .appendingPathComponent("quagmire-\(name)-\(UUID().uuidString)", isDirectory: true)
     }
 
+    @MainActor
+    @Test func pinchWithADestinationKeepsItsAudioWhenTranscriptionFails() async throws {
+        let directory = temporaryDirectory("voice-pinch-fail")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = PendingVoiceRecordingStore<String>(directoryURL: directory)
+        let recorder = StubVoiceRecorder(transcript: "hello")
+        recorder.stopFailure = StubError.delivery
+        let session = VoiceRecordingSession(
+            recorder: recorder,
+            recoveryStore: store,
+            recoveryDelivery: { _, _ in }
+        )
+
+        #expect(await session.startLiveTranscription(destination: "page", onDraft: { _ in }))
+        #expect(session.isCallerOwnedRecording)
+        #expect(await session.stopAndReturnTranscript() == .failed)
+
+        #expect(session.pendingRecovery?.destination == "page")
+        #expect(FileManager.default.fileExists(atPath: store.audioURL(for: session.pendingRecovery!).path))
+        #expect(!session.isCallerOwnedRecording)
+    }
+
+    @MainActor
+    @Test func pinchWithADestinationRemovesItsRecordOnceTranscribed() async throws {
+        let directory = temporaryDirectory("voice-pinch-ok")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = PendingVoiceRecordingStore<String>(directoryURL: directory)
+        let session = VoiceRecordingSession(
+            recorder: StubVoiceRecorder(transcript: " hello "),
+            recoveryStore: store,
+            recoveryDelivery: { _, _ in }
+        )
+
+        #expect(await session.startLiveTranscription(destination: "page", onDraft: { _ in }))
+        #expect(await session.stopAndReturnTranscript() == .transcript("hello"))
+        #expect(try store.pendingRecordings().isEmpty)
+    }
+
+    @MainActor
+    @Test func abandoningAStuckPinchStopKeepsItsAudioAndFreesTheSession() async throws {
+        let directory = temporaryDirectory("voice-pinch-abandon")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = PendingVoiceRecordingStore<String>(directoryURL: directory)
+        let recorder = StubVoiceRecorder(transcript: "late words")
+        recorder.holdsStop = true
+        let session = VoiceRecordingSession(
+            recorder: recorder,
+            recoveryStore: store,
+            recoveryDelivery: { _, _ in }
+        )
+
+        #expect(await session.startLiveTranscription(destination: "page", onDraft: { _ in }))
+        let stop = Task { await session.stopAndReturnTranscript() }
+        while recorder.state != .transcribing { await Task.yield() }
+        session.abandon(reason: "Transcription took too long.")
+
+        #expect(!session.isTransitioning)
+        #expect(session.pendingRecovery?.destination == "page")
+        recorder.releaseStop()
+        #expect(await stop.value == .failed)
+        // The late answer neither keeps nor removes the abandoned record.
+        #expect(try store.pendingRecordings().map(\.destination) == ["page"])
+    }
+
+    @MainActor
+    @Test func theToolbarCannotStopAPinchRecording() async throws {
+        let directory = temporaryDirectory("voice-pinch-toolbar")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = PendingVoiceRecordingStore<String>(directoryURL: directory)
+        var deliveries: [String] = []
+        let session = VoiceRecordingSession(
+            recorder: StubVoiceRecorder(transcript: "hello"),
+            recoveryStore: store,
+            recoveryDelivery: { transcript, _ in deliveries.append(transcript) }
+        )
+
+        #expect(await session.startLiveTranscription(destination: "page", onDraft: { _ in }))
+        await session.stopAndDeliver()
+
+        #expect(session.state == .recording)
+        #expect(deliveries.isEmpty)
+        #expect(session.errorMessage == nil)
+        #expect(await session.stopAndReturnTranscript() == .transcript("hello"))
+    }
+
+    @MainActor
+    @Test func losingTheMicrophoneDeliversAToolbarRecording() async throws {
+        let directory = temporaryDirectory("voice-mic-lost")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = PendingVoiceRecordingStore<String>(directoryURL: directory)
+        let recorder = StubVoiceRecorder(transcript: "hello")
+        var deliveries: [String] = []
+        let session = VoiceRecordingSession(
+            recorder: recorder,
+            recoveryStore: store,
+            recoveryDelivery: { transcript, _ in deliveries.append(transcript) }
+        )
+
+        await session.start(destination: "inbox", onDraft: { _ in })
+        recorder.microphoneLostHandler?("Mic gone.")
+        while session.errorMessage == nil { await Task.yield() }
+
+        #expect(deliveries == ["hello"])
+        #expect(session.errorMessage == "Mic gone.")
+        #expect(session.state == .idle)
+    }
+
     enum StubError: LocalizedError {
         case delivery
         var errorDescription: String? { "Delivery failed." }
@@ -301,8 +408,19 @@ struct VoiceRecordingTests {
 private final class StubVoiceRecorder: VoiceRecording {
     var state: VoiceRecordingState = .idle
     var unexpectedStopHandler: ((String) -> Void)?
+    var microphoneLostHandler: ((String) -> Void)?
     private let transcript: String
     private var recordingURL: URL?
+    /// Thrown by `stopAndTranscribe` instead of answering.
+    var stopFailure: Error?
+    /// While set, `stopAndTranscribe` waits until `releaseStop()`.
+    var holdsStop = false
+    private var heldStop: CheckedContinuation<Void, Never>?
+
+    func releaseStop() {
+        heldStop?.resume()
+        heldStop = nil
+    }
 
     init(transcript: String) {
         self.transcript = transcript
@@ -324,7 +442,10 @@ private final class StubVoiceRecorder: VoiceRecording {
     }
 
     func stopAndTranscribe() async throws -> String {
+        state = .transcribing
+        if holdsStop { await withCheckedContinuation { heldStop = $0 } }
         state = .idle
+        if let stopFailure { throw stopFailure }
         return transcript
     }
 

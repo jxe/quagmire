@@ -19,15 +19,22 @@ public final class EditorPinchDictation {
     private let beginAction: @MainActor (_ onDraft: @escaping DraftHandler) async -> Bool
     private let finishAction: @MainActor () async -> Completion
     private let cancelAction: @MainActor () -> Void
+    private let abandonAction: @MainActor () -> Void
 
+    /// `cancel` discards a recording nobody wants (the pinch turned into
+    /// typing, or the recorder started too late). `abandon` gives up waiting
+    /// for a transcript that is taking too long; the host should keep the
+    /// audio to recover later. Without it, abandoning cancels.
     public init(
         begin: @escaping @MainActor () async -> Bool,
         finish: @escaping @MainActor () async -> Completion,
-        cancel: @escaping @MainActor () -> Void
+        cancel: @escaping @MainActor () -> Void,
+        abandon: (@MainActor () -> Void)? = nil
     ) {
         self.beginAction = { _ in await begin() }
         self.finishAction = finish
         self.cancelAction = cancel
+        self.abandonAction = abandon ?? cancel
     }
 
     /// Creates pinch dictation that can publish a changing, non-authoritative
@@ -36,11 +43,13 @@ public final class EditorPinchDictation {
     public init(
         beginWithDrafts: @escaping @MainActor (_ onDraft: @escaping DraftHandler) async -> Bool,
         finish: @escaping @MainActor () async -> Completion,
-        cancel: @escaping @MainActor () -> Void
+        cancel: @escaping @MainActor () -> Void,
+        abandon: (@MainActor () -> Void)? = nil
     ) {
         self.beginAction = beginWithDrafts
         self.finishAction = finish
         self.cancelAction = cancel
+        self.abandonAction = abandon ?? cancel
     }
 
     func begin(onDraft: @escaping DraftHandler) async -> Bool {
@@ -48,6 +57,7 @@ public final class EditorPinchDictation {
     }
     func finish() async -> Completion { await finishAction() }
     func cancel() { cancelAction() }
+    func abandon() { abandonAction() }
 
     /// How long a released pinch waits for a recorder still starting up.
     static let beginDeadline: Duration = .seconds(5)

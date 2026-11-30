@@ -312,6 +312,25 @@ struct EditorViewPinchDictationTests {
         #expect(host.persistCalls == 1)
     }
 
+    @Test func delayedExternalTextLandsAtTheRememberedCaretAfterEditingEnds() {
+        let editing = Block.paragraph(text: AttributedString("Before after"))
+        let document = Document(id: DocumentID("test"), children: [editing])
+        let state = EditorState()
+        state.enterEditMode(on: editing.id)
+        let editor = EditorView(document: document, state: state, host: PinchDictationTestHost())
+        editor.installUndoApply()
+        editor.wireEditorCommands()
+        editor.undoController.activeEditorCaretOffset = { 6 }
+
+        let target = editor.editorCommands.activeEditingBlock()
+        // The click that stops the recording ends editing.
+        state.exitEditModeWithoutCursor()
+        let inserted = target.map { editor.editorCommands.insertText("spoken", $0) } ?? false
+
+        #expect(inserted)
+        #expect(String(document.find(editing.id)!.text.characters) == "Before spoken after")
+    }
+
     @Test func inlineDictationAddsOnlyNeededBoundarySpaces() {
         #expect(inlineDictationInsertion("spoken", in: "Before", replacing: NSRange(location: 6, length: 0)) == " spoken")
         #expect(inlineDictationInsertion("spoken", in: "Before after", replacing: NSRange(location: 6, length: 0)) == " spoken")
