@@ -29,12 +29,14 @@ public final class EditorCommands {
     /// The live text block, if this editor is in edit mode. Voice-recording
     /// hosts capture this when recording starts so later transcription cannot
     /// be diverted by a page-level destination such as a microphone heading.
+    /// Calling it also remembers that block's caret, which `insertText` uses
+    /// if editing has ended by the time the text arrives.
     public var activeEditingBlock: () -> BlockID? = { nil }
 
     /// Insert plain text into a block previously returned by
     /// `activeEditingBlock`. Returns false only when that block no longer
     /// exists. If it is still the live editor, insertion happens at its caret;
-    /// otherwise the text is appended to that same block.
+    /// otherwise at the caret remembered by `activeEditingBlock`.
     public var insertText: (_ text: String, _ target: BlockID) -> Bool = { _, _ in false }
 
     /// Preview text at the caret of a block previously returned by

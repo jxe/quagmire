@@ -43,7 +43,9 @@ public struct VoiceRecordingButton<Destination: Codable & Sendable>: View {
                     }
             }
         }
-        .disabled(session.isTransitioning && session.state != .transcribing)
+        // A pinch recording is finished by the pinch, not this button.
+        .disabled(session.isCallerOwnedRecording
+            || (session.isTransitioning && session.state != .transcribing))
         .help(label)
         .accessibilityLabel(label)
     }

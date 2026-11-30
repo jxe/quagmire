@@ -619,9 +619,9 @@ extension EditorView {
                 completion = answer
             } else {
                 configuration.diagnostics.pinch.error(
-                    "pinch dictation did not finish in time; cancelling it"
+                    "pinch dictation did not finish in time; abandoning it"
                 )
-                pinchDictation.cancel()
+                pinchDictation.abandon()
                 completion = .failed
             }
             applyPinchDictationCompletion(completion, to: blockID)

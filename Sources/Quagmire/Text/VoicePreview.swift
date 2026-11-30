@@ -75,6 +75,11 @@ extension ContainedTextViewIOS {
         return copy
     }
 
+    /// Where the voice preview starts, if one is showing.
+    var voicePreviewStart: Int? {
+        showsVoicePreview ? markedNSRange?.location : nil
+    }
+
     private var markedNSRange: NSRange? {
         guard let marked = markedTextRange else { return nil }
         return NSRange(
@@ -84,3 +89,10 @@ extension ContainedTextViewIOS {
     }
 }
 #endif
+
+/// The number of model characters before `location` in a native editor's
+/// text, which can differ from its UTF-16 offset (inline marks, attachments).
+func modelCharacterOffset(of location: Int, in text: NSAttributedString, baseBold: Bool) -> Int {
+    let prefix = text.attributedSubstring(from: NSRange(location: 0, length: min(max(location, 0), text.length)))
+    return InlineMarksBridge.toModel(prefix, baseBold: baseBold).characters.count
+}

@@ -14,6 +14,7 @@ public enum VoiceRecordingState: Equatable, Sendable {
 protocol VoiceRecording: AnyObject {
     var state: VoiceRecordingState { get }
     var unexpectedStopHandler: ((String) -> Void)? { get set }
+    var microphoneLostHandler: ((String) -> Void)? { get set }
     func start(recordingAt url: URL) async throws
     func startLiveTranscription(
         savingAudioTo audioURL: URL?,
@@ -40,6 +41,11 @@ public final class VoiceRecorder: VoiceRecording {
         }
     }
     public var unexpectedStopHandler: ((String) -> Void)?
+    /// Called when a live recording's microphone stops and cannot be
+    /// restarted: an iPhone call or Siri, or no input device left. The
+    /// recording is still `.recording`; what was heard before is kept and
+    /// stopping transcribes it.
+    public var microphoneLostHandler: ((String) -> Void)?
 
     private let logger: Logger?
     private var recorder: AVAudioRecorder?
@@ -146,34 +152,40 @@ public final class VoiceRecorder: VoiceRecording {
 
         let conversionTask = Task<Void, Error> {
             defer { inputContinuation.finish() }
-            guard let converter = AVAudioConverter(
-                from: capture.audioFormat,
-                to: analyzerFormat
-            ) else {
-                throw VoiceRecorderError.recordingFailed(underlying: "audio conversion unavailable")
-            }
-            for await transferableBuffer in capture.buffers {
-                try Task.checkCancellation()
-                let buffer = transferableBuffer.value
-                let converted = try Self.convert(
-                    buffer,
-                    to: analyzerFormat,
-                    using: converter
-                )
-                if converted.frameLength > 0 {
-                    audioWriter?.write(converted)
-                    inputContinuation.yield(AnalyzerInput(buffer: converted))
-                }
-            }
-            // A drained microphone stream is not a drained sample-rate converter.
-            // Deliver its buffered tail before ending the analyzer input.
-            try Self.finishConversion(using: converter) { buffer in
+            let deliver: (AVAudioPCMBuffer) -> Void = { buffer in
                 audioWriter?.write(buffer)
                 inputContinuation.yield(AnalyzerInput(buffer: buffer))
             }
+            // The microphone's format changes when the input device does
+            // (AirPods connecting, a new Mac input), so each format gets its
+            // own converter.
+            var converter: AVAudioConverter?
+            for await transferableBuffer in capture.buffers {
+                try Task.checkCancellation()
+                let buffer = transferableBuffer.value
+                if converter?.inputFormat != buffer.format {
+                    // A drained converter, not a dropped one: deliver its
+                    // buffered tail first.
+                    if let converter { try Self.finishConversion(using: converter, onBuffer: deliver) }
+                    guard let next = AVAudioConverter(from: buffer.format, to: analyzerFormat) else {
+                        throw VoiceRecorderError.recordingFailed(underlying: "audio conversion unavailable")
+                    }
+                    converter = next
+                }
+                let converted = try Self.convert(buffer, to: analyzerFormat, using: converter!)
+                if converted.frameLength > 0 { deliver(converted) }
+            }
+            // A drained microphone stream is not a drained sample-rate converter.
+            // Deliver its buffered tail before ending the analyzer input.
+            if let converter { try Self.finishConversion(using: converter, onBuffer: deliver) }
             audioWriter?.close()
         }
 
+        capture.onMicrophoneLost = { [weak self] message in
+            guard let self, self.state == .recording, self.liveCapture === capture else { return }
+            self.logger?.error("live microphone lost: \(message, privacy: .public)")
+            self.microphoneLostHandler?(message)
+        }
         do {
             try await analyzer.start(inputSequence: inputSequence)
             try capture.start()
@@ -351,6 +363,9 @@ public final class VoiceRecorder: VoiceRecording {
             try await analyzer.finalizeAndFinishThroughEndOfInput()
             let transcript = try await resultTask.value
                 .trimmingCharacters(in: .whitespacesAndNewlines)
+            // Cancelling ends the results early rather than failing them:
+            // a canceled transcription must not deliver what it had so far.
+            try checkForTranscriptionCancellation()
             guard capture.capturedFrames > 0 else {
                 throw VoiceRecorderError.noAudioCaptured
             }
@@ -576,18 +591,24 @@ private final class LiveAudioFileWriter: @unchecked Sendable {
 
 /// Captures the pinch microphone stream. The toolbar path uses
 /// AVAudioRecorder instead, so its audio survives a crash for recovery.
+///
+/// The engine stops on its own when the input device changes or (iPhone) a
+/// call or Siri interrupts. A device change restarts it on the new input;
+/// anything it cannot restart from is reported through `onMicrophoneLost`.
+/// Both are handled on the main queue.
 private final class LiveAudioCapture: @unchecked Sendable {
     let buffers: AsyncStream<TransferableAudioBuffer>
-    let audioFormat: AVAudioFormat
+    @MainActor var onMicrophoneLost: ((String) -> Void)?
 
     private let engine = AVAudioEngine()
     private let continuation: AsyncStream<TransferableAudioBuffer>.Continuation
     private let lock = NSLock()
     private var storedFrames: AVAudioFramePosition = 0
     private var tapInstalled = false
+    private var stopped = false
+    private var observers: [NSObjectProtocol] = []
 
     init() {
-        audioFormat = engine.inputNode.outputFormat(forBus: 0)
         (buffers, continuation) = AsyncStream<TransferableAudioBuffer>.makeStream()
     }
 
@@ -596,11 +617,20 @@ private final class LiveAudioCapture: @unchecked Sendable {
     }
 
     func start() throws {
+        try startEngine()
+        observe()
+    }
+
+    private func startEngine() throws {
         let inputNode = engine.inputNode
+        let format = inputNode.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            throw VoiceRecorderError.recordingFailed(underlying: "no microphone is available")
+        }
         inputNode.installTap(
             onBus: 0,
             bufferSize: 1_024,
-            format: audioFormat
+            format: format
         ) { [weak self] buffer, _ in
             guard let self else { return }
             self.lock.withLock {
@@ -617,12 +647,64 @@ private final class LiveAudioCapture: @unchecked Sendable {
         } catch {
             inputNode.removeTap(onBus: 0)
             tapInstalled = false
-            continuation.finish()
             throw error
         }
     }
 
+    private func observe() {
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.restartAfterDeviceChange(attempt: 0) }
+        })
+        #if os(iOS)
+        observers.append(center.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            let type = (notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)
+                .flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+            guard type == .began else { return }
+            MainActor.assumeIsolated {
+                self?.reportLost("Recording stopped because another app or a call took the microphone.")
+            }
+        })
+        #endif
+    }
+
+    /// The engine has stopped and its input format may have changed. A
+    /// device mid-switch can briefly report no format, so try a few times.
+    @MainActor
+    private func restartAfterDeviceChange(attempt: Int) {
+        guard !stopped, !engine.isRunning else { return }
+        if tapInstalled {
+            engine.inputNode.removeTap(onBus: 0)
+            tapInstalled = false
+        }
+        do {
+            try startEngine()
+        } catch {
+            guard attempt < 3 else {
+                reportLost("Recording stopped because the microphone changed and could not be restarted.")
+                return
+            }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(250))
+                self?.restartAfterDeviceChange(attempt: attempt + 1)
+            }
+        }
+    }
+
+    @MainActor
+    private func reportLost(_ message: String) {
+        guard !stopped else { return }
+        onMicrophoneLost?(message)
+    }
+
     func stop() {
+        stopped = true
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
         if tapInstalled {
             engine.inputNode.removeTap(onBus: 0)
             tapInstalled = false

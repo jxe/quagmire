@@ -245,7 +245,14 @@ extension EditorView {
             }
         }
 
-        editorCommands.activeEditingBlock = { state.editingBlock }
+        editorCommands.activeEditingBlock = {
+            guard let block = state.editingBlock else { return nil }
+            // Remember the caret too: by the time a transcript arrives, the
+            // click that stopped the recording may have ended editing.
+            undoController.externalInsertionAnchor = undoController.activeEditorCaretOffset?()
+                .map { (block: block, offset: $0) }
+            return block
+        }
         editorCommands.insertText = { text, target in
             insertExternalText(text, into: target)
         }
@@ -262,7 +269,8 @@ extension EditorView {
 
     /// Deliver delayed external text to the block captured when the operation
     /// began. Prefer the mounted native editor so insertion uses its live caret;
-    /// if focus moved meanwhile, preserve the captured destination and append.
+    /// if focus moved meanwhile, keep the captured block and insert where its
+    /// caret was then (see `activeEditingBlock`), or append without one.
     func insertExternalText(_ rawText: String, into target: BlockID) -> Bool {
         guard !readOnly else { return false }
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -272,21 +280,30 @@ extension EditorView {
             undoController.breakCoalescing()
             if undoController.insertTextIntoActiveEditor?(text) == true {
                 undoController.breakCoalescing()
+                undoController.externalInsertionAnchor = nil
                 return true
             }
         }
 
-        let existing = String(block.text.characters)
+        // The live editor has gone: put the text where the caret was when
+        // the operation began, or at the end of the block.
+        let characters = block.text.characters
+        let anchor = undoController.externalInsertionAnchor
+        let offset = anchor.flatMap { $0.block == target ? min(max($0.offset, 0), characters.count) : nil }
+            ?? characters.count
+        let index = characters.index(characters.startIndex, offsetBy: offset)
+        let existing = String(characters)
         let insertion = inlineDictationInsertion(
             text,
             in: existing,
-            replacing: NSRange(location: (existing as NSString).length, length: 0)
+            replacing: NSRange(location: String(characters[..<index]).utf16.count, length: 0)
         )
         mutate("Insert Dictation") {
             var updated = block.text
-            updated.append(AttributedString(insertion))
+            updated.insert(AttributedString(insertion), at: index)
             document.setText(target, updated)
         }
+        if anchor?.block == target { undoController.externalInsertionAnchor = nil }
         return true
     }
 

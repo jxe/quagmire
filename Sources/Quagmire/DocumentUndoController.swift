@@ -83,6 +83,13 @@ public final class DocumentUndoController {
     /// Shows text at the mounted native editor's caret as a provisional
     /// preview that the block doesn't hold; empty text removes it.
     var previewTextInActiveEditor: ((String) -> Bool)?
+    /// The mounted native editor's caret as a character offset into its
+    /// block's model text, leaving out any voice preview.
+    var activeEditorCaretOffset: (() -> Int?)?
+    /// Where delayed external text (a transcript) goes in its block if the
+    /// live editor has gone by the time it arrives: the caret when the
+    /// operation began, as a character offset into the block's text.
+    var externalInsertionAnchor: (block: BlockID, offset: Int)?
 
     public init() {
         self.undoManager = UndoManager()
