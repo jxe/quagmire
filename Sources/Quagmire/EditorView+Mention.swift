@@ -29,6 +29,11 @@ extension EditorView {
     /// newer one, and the in-flight query is cancelled when a newer one starts.
     private func handleMentionTriggerChange(_ trigger: MentionTrigger, blockID: BlockID) {
         if var existing = state.mentionMenu, existing.blockID == blockID {
+            // A keystroke reports its trigger twice: once from the text change
+            // and again from the caret move that follows it. The second report
+            // must not restart the search already running for the same query,
+            // or each answer waits for two searches and the menu redraws twice.
+            if existing.trigger == trigger { return }
             if existing.isAbandoned(by: trigger) {
                 mentionSearch.cancel()
                 state.closeMentionMenu(forBlockID: blockID)

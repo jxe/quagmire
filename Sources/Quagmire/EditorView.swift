@@ -1784,6 +1784,11 @@ public struct EditorView: View {
 
         switch newState {
         case .editing(let id, _):
+            // Same block, only its @ or emoji menu changed: focus is already
+            // right. Writing the focus values again makes SwiftUI park first
+            // responder on the window for a frame, and a key typed in that
+            // frame beeps instead of reaching the text.
+            if case .editing(let oldID, _) = oldState, oldID == id { break }
             editorFocused = id
             pageFocused = false
             #if os(macOS)
