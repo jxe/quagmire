@@ -738,17 +738,36 @@ extension EditorView {
             return host.lookupDocument(reference).can(.receiveBlocks)
         }
 
-        // A targeted link keeps the gap where it is while the finger stays
-        // on it: moving the gap would move the link out from under the finger.
-        if case .intoDocument(let id, let reference)? = state.currentDropTarget, let current,
-           let index = linkIndices.first(where: { rows[$0].id == id }),
-           let frame = drawnFrame(of: index, slot: current, shift: gapShift(at: current)),
-           y >= frame.minY, y <= frame.maxY {
-            return (.intoDocument(id, reference), current)
+        // Closed toggles and collapsed headings take drops too, so they hold
+        // the gap the same way links do.
+        let collapsedIndices: [Int] = rows.indices.filter { index in
+            !liftIDs.contains(rows[index].id)
+                && !document.isRegionBlock(rows[index].id)
+                && isCollapsedSection(id: rows[index].id, kind: rows[index].kind)
+        }
+        let dropOntoIndices = (linkIndices + collapsedIndices).sorted()
+
+        // A targeted row keeps the gap where it is while the finger stays
+        // on it: moving the gap would move the row out from under the finger.
+        if let current, let targeted = state.currentDropTarget {
+            let held: (id: BlockID, target: DropTarget)? = switch targeted {
+            case .intoDocument(let id, _) where linkIndices.contains(where: { rows[$0].id == id }):
+                (id, targeted)
+            case .asLastChildOf(let id) where collapsedIndices.contains(where: { rows[$0].id == id }):
+                (id, targeted)
+            default:
+                nil
+            }
+            if let held,
+               let index = rows.firstIndex(where: { $0.id == held.id }),
+               let frame = drawnFrame(of: index, slot: current, shift: gapShift(at: current)),
+               y >= frame.minY, y <= frame.maxY {
+                return (held.target, current)
+            }
         }
 
-        // The gap passes a link row only once the finger reaches its far
-        // edge, so the link's middle stays reachable to drop onto.
+        // The gap passes a link or closed row only once the finger reaches
+        // its far edge, so the row's middle stays reachable to drop onto.
         let candidate = resolveDropSlot(
             forY: slotY,
             in: rows,
@@ -761,7 +780,7 @@ extension EditorView {
                 candidate,
                 current: current,
                 pointerY: y,
-                linkFrames: linkIndices.compactMap { index in
+                linkFrames: dropOntoIndices.compactMap { index in
                     drawnFrame(of: index, slot: current, shift: shift).map { (index, $0) }
                 }
             )
