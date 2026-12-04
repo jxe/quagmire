@@ -2672,7 +2672,11 @@ public struct EditorView: View {
         let selected = authoredIDs(ids)
         guard let plan = indentPlan(ids: Array(selected), by: delta) else { return false }
         mutate(delta > 0 ? "Indent" : "Outdent") {
-            document.moveSubtrees(plan.roots, to: plan.target, liftingHeadings: delta < 0)
+            if delta > 0 {
+                document.indentSubtrees(plan.roots, to: plan.target)
+            } else {
+                document.outdentSubtrees(plan.roots, to: plan.target)
+            }
         }
         revealHiddenBlocks(Set(plan.roots))
         return true

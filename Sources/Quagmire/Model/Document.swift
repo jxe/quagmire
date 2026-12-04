@@ -949,42 +949,102 @@ public final class Document: @MainActor Identifiable {
     @discardableResult
     public func indent(_ blockID: BlockID) -> Bool {
         guard canIndent(blockID),
-              let (_, indexInParent) = sibling(of: blockID) else { return false }
-        let parentID = parent(of: blockID)
-        guard let block = removeFromParent(blockID) else { return false }
-        // After removal, the previous sibling is at indexInParent - 1 in the
-        // (now shorter) list. Append to that sibling's children.
-        let prevSiblingIndex = indexInParent - 1
-        let prevSibling: Block
-        if let parentID {
-            guard let parentBlock = find(parentID) else { return false }
-            prevSibling = parentBlock.children[prevSiblingIndex]
-        } else {
-            prevSibling = children[prevSiblingIndex]
-        }
-        let drop = DropPath(parent: prevSibling.id, position: prevSibling.children.count)
-        return insertSubtree(block, at: drop)
+              let (siblings, indexInParent) = sibling(of: blockID) else { return false }
+        let prevSibling = siblings[indexInParent - 1]
+        let target = DropPath(parent: prevSibling.id, position: prevSibling.children.count)
+        return indentSubtrees([blockID], to: target)
     }
 
     /// Move `blockID` to be the next sibling of its parent. Returns `true` on success.
     @discardableResult
     public func outdent(_ blockID: BlockID) -> Bool {
         guard canOutdent(blockID),
-              let parentID = parent(of: blockID),
-              let parentBlock = find(parentID) else { return false }
+              let parentID = parent(of: blockID) else { return false }
         let grandparentID = parent(of: parentID)
-        guard let block = removeFromParent(blockID) else { return false }
-        // Find parent's position under grandparent (or root) and insert after it.
-        let siblingsAtGrandparent: [Block]
-        if let grandparentID {
-            guard let grandparentBlock = find(grandparentID) else { return false }
-            siblingsAtGrandparent = grandparentBlock.children
-        } else {
-            siblingsAtGrandparent = children
+        let siblingsAtGrandparent: [Block] = grandparentID.flatMap(find)?.children ?? children
+        guard let parentIndex = siblingsAtGrandparent.firstIndex(where: { $0.id == parentID }) else { return false }
+        return outdentSubtrees([blockID], to: DropPath(parent: grandparentID, position: parentIndex + 1))
+    }
+
+    /// Tab on a contiguous sibling slab: move it to `target` (the end of the
+    /// previous sibling's children), then let its list items join the list
+    /// they land in.
+    @discardableResult
+    public func indentSubtrees(_ roots: [BlockID], to target: DropPath) -> Bool {
+        guard moveSubtrees(roots, to: target) else { return false }
+        joinNeighboringList(roots)
+        return true
+    }
+
+    /// Shift-Tab on a contiguous sibling slab: move it to `target` (just after
+    /// its parent), keeping the outline's reading order and list kinds the
+    /// way the same edit reads in Markdown:
+    ///
+    /// - When a list item leaves a list item, the siblings that followed it
+    ///   come along as its children, so they stay below it instead of jumping
+    ///   above it. (`1. foo / - a / - b / - c`, outdent `b`: `c` nests
+    ///   under `b`.)
+    /// - Bullets and numbered items take the kind of the list they land in
+    ///   (`1. foo / - a`, outdent `a`: it becomes `2. a`).
+    @discardableResult
+    public func outdentSubtrees(_ roots: [BlockID], to target: DropPath) -> Bool {
+        let followers = followersCarriedByOutdent(roots)
+        guard moveSubtrees(roots, to: target, liftingHeadings: true) else { return false }
+        if let last = roots.last, !followers.isEmpty, let lastBlock = find(last) {
+            moveSubtrees(followers, to: DropPath(parent: last, position: lastBlock.children.count))
         }
-        guard let parentIndex = siblingsAtGrandparent.firstIndex(where: { $0.id == parentBlock.id }) else { return false }
-        let drop = DropPath(parent: grandparentID, position: parentIndex + 1)
-        return insertSubtree(block, at: drop)
+        joinNeighboringList(roots)
+        return true
+    }
+
+    /// The siblings after an outdented slab that it takes along as children:
+    /// only when the slab leaves a list item and its last block is a list
+    /// item that can hold them.
+    private func followersCarriedByOutdent(_ roots: [BlockID]) -> [BlockID] {
+        guard let first = roots.first, let last = roots.last,
+              let parentID = parent(of: first),
+              let parentBlock = find(parentID), parentBlock.isListItem,
+              let lastBlock = find(last), lastBlock.isListItem
+        else { return [] }
+        let siblings = parentBlock.children
+        guard let lastIndex = siblings.firstIndex(where: { $0.id == last }) else { return [] }
+        return siblings[(lastIndex + 1)...].filter { lastBlock.canContain($0) }.map(\.id)
+    }
+
+    /// Bullets and numbered items among `roots` (a contiguous sibling slab)
+    /// take the kind of the bullet or numbered sibling just before the slab,
+    /// or else just after it, so an item moved by Tab or Shift-Tab joins the
+    /// list it lands in instead of starting a list of its own. To-dos are left
+    /// alone, and so is everything when no neighbour is a bullet or number.
+    func joinNeighboringList(_ roots: [BlockID]) {
+        guard let first = roots.first else { return }
+        let siblings: [Block] = parent(of: first).flatMap(find)?.children ?? children
+        let positions = roots.compactMap { id in siblings.firstIndex { $0.id == id } }.sorted()
+        guard let low = positions.first, let high = positions.last else { return }
+
+        func listKind(_ block: Block) -> Bool? {
+            switch block.kind {
+            case .bullet: return false
+            case .numbered: return true
+            default: return nil
+            }
+        }
+        let before = low > 0 ? listKind(siblings[low - 1]) : nil
+        let after = high + 1 < siblings.count ? listKind(siblings[high + 1]) : nil
+        guard let numbered = before ?? after else { return }
+
+        for id in roots {
+            mutate(id) { block in
+                switch block.kind {
+                case .bullet(let text) where numbered:
+                    block.kind = .numbered(text: text)
+                case .numbered(let text) where !numbered:
+                    block.kind = .bullet(text: text)
+                default:
+                    break
+                }
+            }
+        }
     }
 
     /// Returns the (siblings, indexInParent) for `blockID`, looking at root if
@@ -998,10 +1058,6 @@ public final class Document: @MainActor Identifiable {
             return (children, i)
         }
         return nil
-    }
-
-    private func removeFromParent(_ blockID: BlockID) -> Block? {
-        removeSubtree(blockID)
     }
 
     /// Can the given contiguous sibling slab slide by one outline step?
