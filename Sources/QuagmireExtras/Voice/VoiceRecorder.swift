@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import Observation
 import OSLog
+import Quagmire
 import Speech
 
 public enum VoiceRecordingState: Equatable, Sendable {
@@ -117,7 +118,7 @@ public final class VoiceRecorder: VoiceRecording {
             throw VoiceRecorderError.unsupportedLocale
         }
 
-        let transcriber = DictationTranscriber(locale: locale, preset: .progressiveShortDictation)
+        let transcriber = DictationTranscriber(locale: locale, preset: Self.livePreset)
         try await installAssetsIfNeeded(for: transcriber)
         guard let analyzerFormat = await SpeechAnalyzer.bestAvailableAudioFormat(
             compatibleWith: [transcriber]
@@ -126,6 +127,8 @@ public final class VoiceRecorder: VoiceRecording {
         }
 
         let analyzer = SpeechAnalyzer(modules: [transcriber])
+        // Hints only: dictation must not fail for want of them.
+        try? await analyzer.setContext(Self.dictationContext)
         try await analyzer.prepareToAnalyze(in: analyzerFormat)
         let capture = LiveAudioCapture()
         let (inputSequence, inputContinuation) = AsyncStream<AnalyzerInput>.makeStream()
@@ -380,6 +383,25 @@ public final class VoiceRecorder: VoiceRecording {
         }
     }
 
+    /// Live drafts without frequent finalization. `.progressiveShortDictation`
+    /// finalizes every few words, and each finalized piece was punctuated on
+    /// its own, so sentences came out chopped ("We should. Go to the park.
+    /// Tomorrow."). Finalizing less often lets punctuation see whole
+    /// sentences; volatile results still keep the draft live.
+    nonisolated static let livePreset = DictationTranscriber.Preset(
+        contentHints: [],
+        transcriptionOptions: [.punctuation],
+        reportingOptions: [.volatileResults],
+        attributeOptions: []
+    )
+
+    /// The spoken list commands, as hints so the recognizer hears them.
+    nonisolated static var dictationContext: AnalysisContext {
+        let context = AnalysisContext()
+        context.contextualStrings[.general] = DictatedItems.spokenPhrases
+        return context
+    }
+
     nonisolated private static func joinTranscript(
         finalized: [String],
         volatile: String
@@ -487,6 +509,8 @@ public final class VoiceRecorder: VoiceRecording {
         }
 
         let analyzer = SpeechAnalyzer(modules: [transcriber])
+        // Hints only: dictation must not fail for want of them.
+        try? await analyzer.setContext(Self.dictationContext)
         activeAnalyzer = analyzer
         activeResultTask = resultTask
         defer {

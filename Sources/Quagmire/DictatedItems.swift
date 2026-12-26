@@ -1,0 +1,188 @@
+import Foundation
+
+/// Spoken list commands in a dictated transcript.
+///
+/// "next item" ends the current item and starts a sibling, "next item
+/// indented" (or "indent") starts one a level deeper, and "next item out"
+/// (or "outdented") one a level shallower. A transcript without a command
+/// is one item, so dictated paragraphs stay whole.
+///
+/// A command counts only as a phrase of its own: the recognizer must have
+/// put punctuation (a pause) before or after it, and it must not follow a
+/// word like "the" or "my", so "the next item on my list is…" stays text.
+public enum DictatedItems {
+    public struct Item: Equatable, Sendable {
+        /// Levels below the first item; never negative, and never more than
+        /// one deeper than the item before.
+        public var level: Int
+        public var text: String
+
+        public init(level: Int, text: String) {
+            self.level = level
+            self.text = text
+        }
+    }
+
+    enum Command: Equatable {
+        case sibling, indent, outdent
+    }
+
+    /// The items in `transcript`, in order. Command phrases are removed.
+    /// Returns one item holding the trimmed transcript when it has no
+    /// commands (or nothing at all when it is blank).
+    public static func split(_ transcript: String) -> [Item] {
+        let commands = commandMatches(in: transcript)
+        guard !commands.isEmpty else {
+            let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? [] : [Item(level: 0, text: text)]
+        }
+
+        var items: [Item] = []
+        var level = 0
+        var cursor = transcript.startIndex
+        var pendingLevel = 0
+        for (range, command) in commands {
+            appendItem(transcript[cursor..<range.lowerBound], level: pendingLevel, to: &items)
+            level = items.last?.level ?? 0
+            switch command {
+            case .sibling: pendingLevel = level
+            case .indent: pendingLevel = items.isEmpty ? 0 : level + 1
+            case .outdent: pendingLevel = max(0, level - 1)
+            }
+            cursor = range.upperBound
+        }
+        appendItem(transcript[cursor...], level: pendingLevel, to: &items)
+        return items
+    }
+
+    /// Whether `transcript` holds at least one command.
+    public static func hasCommands(_ transcript: String) -> Bool {
+        !commandMatches(in: transcript).isEmpty
+    }
+
+    /// The phrases to give a recognizer as hints, so it hears the commands
+    /// as words rather than near misses.
+    public static let spokenPhrases = [
+        "next item", "next item indented", "next item out", "next item outdented",
+    ]
+
+    /// The blocks that replace `inserted` (an empty block a dictation was
+    /// aimed at) when the transcript held commands. Items take the inserted
+    /// block's list kind; a paragraph or quote becomes bullets, and a
+    /// heading keeps the first item and holds the rest as bullets under it.
+    /// The first block keeps `inserted`'s id.
+    public static func blocks(for items: [Item], replacing inserted: Block) -> [Block] {
+        guard let first = items.first else { return [inserted] }
+        let make: (String, BlockID) -> Block
+        switch inserted.kind {
+        case .numbered: make = { .numbered(text: AttributedString($0), id: $1) }
+        case .todo: make = { .todo(text: AttributedString($0), done: false, id: $1) }
+        default: make = { .bullet(text: AttributedString($0), id: $1) }
+        }
+
+        if case .heading = inserted.kind {
+            var heading = inserted.withText(AttributedString(first.text))
+            heading.children += nest(items.dropFirst(), make: make)
+            return [heading]
+        }
+        var tops = nest(items[...], make: make)
+        let children = tops[0].children
+        tops[0] = make(first.text, inserted.id)
+        tops[0].children = children + inserted.children
+        return tops
+    }
+
+    /// Each item becomes a block, and the deeper items right after it become
+    /// its children.
+    private static func nest(
+        _ items: ArraySlice<Item>,
+        make: (String, BlockID) -> Block
+    ) -> [Block] {
+        var blocks: [Block] = []
+        var index = items.startIndex
+        while index < items.endIndex {
+            let item = items[index]
+            var end = items.index(after: index)
+            while end < items.endIndex, items[end].level > item.level { end = items.index(after: end) }
+            var block = make(item.text, BlockID())
+            block.children = nest(items[items.index(after: index)..<end], make: make)
+            blocks.append(block)
+            index = end
+        }
+        return blocks
+    }
+
+    // MARK: - Matching
+
+    private static let commandPattern = try! NSRegularExpression(
+        pattern: #"\bnext[ -]item\b(?:[,]?\s+(indented|indent(?:\s+it)?|in\s+dented|outdented|outdent|out)\b)?[.,;:!?…]*"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Words that make "next item" part of a sentence ("the next item").
+    private static let attachingWords: Set<String> = [
+        "the", "a", "an", "my", "your", "our", "his", "her", "their", "its",
+        "this", "that", "each", "every", "any", "no", "which", "what", "whose",
+    ]
+
+    private static let boundaryCharacters = CharacterSet(charactersIn: ".,;:!?…—–-\n")
+
+    static func commandMatches(in transcript: String) -> [(Range<String.Index>, Command)] {
+        let whole = NSRange(transcript.startIndex..., in: transcript)
+        return commandPattern.matches(in: transcript, range: whole).compactMap { match in
+            guard let range = Range(match.range, in: transcript) else { return nil }
+            let before = transcript[..<range.lowerBound]
+            let matched = transcript[range]
+            let after = transcript[range.upperBound...]
+
+            let precedingWord = before.split(whereSeparator: { !$0.isLetter && $0 != "'" }).last
+                .map { $0.lowercased() }
+            if let precedingWord, attachingWords.contains(precedingWord),
+               !endsWithBoundary(before) {
+                return nil
+            }
+            let pausedBefore = before.allSatisfy(\.isWhitespace) || endsWithBoundary(before)
+            let pausedAfter = after.allSatisfy(\.isWhitespace)
+                || matched.last.map { isBoundary($0) } == true
+            guard pausedBefore || pausedAfter else { return nil }
+
+            let command: Command
+            if match.range(at: 1).location == NSNotFound {
+                command = .sibling
+            } else {
+                let modifier = (transcript as NSString).substring(with: match.range(at: 1)).lowercased()
+                command = modifier.hasPrefix("out") ? .outdent : .indent
+            }
+            return (range, command)
+        }
+    }
+
+    private static func endsWithBoundary(_ text: Substring) -> Bool {
+        guard let last = text.last(where: { !$0.isWhitespace }) else { return false }
+        return isBoundary(last)
+    }
+
+    private static func isBoundary(_ character: Character) -> Bool {
+        character.unicodeScalars.allSatisfy(boundaryCharacters.contains)
+    }
+
+    // MARK: - Items
+
+    private static func appendItem(_ raw: Substring, level: Int, to items: inout [Item]) {
+        let text = tidy(raw)
+        guard !text.isEmpty else { return }
+        let ceiling = items.last.map { $0.level + 1 } ?? 0
+        items.append(Item(level: min(level, ceiling), text: text))
+    }
+
+    /// Trims the pause punctuation a command leaves behind and capitalizes
+    /// the first letter, as the recognizer would at a sentence start.
+    static func tidy(_ raw: Substring) -> String {
+        let pause: Set<Character> = [",", ";", ":", "—", "–", "-"]
+        var text = Substring(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+        while let first = text.first, pause.contains(first) || first.isWhitespace { text.removeFirst() }
+        while let last = text.last, pause.contains(last) || last.isWhitespace { text.removeLast() }
+        guard let first = text.first else { return "" }
+        return first.uppercased() + text.dropFirst()
+    }
+}

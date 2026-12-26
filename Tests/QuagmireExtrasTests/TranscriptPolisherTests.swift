@@ -68,4 +68,16 @@ struct TranscriptPolisherTests {
             try await action.perform(in: context)
         }
     }
+
+    @Test func runawayRewritesAreDropped() {
+        let original = "so I think we should meet on Tuesday no wait Wednesday at three to talk about the budget"
+        #expect(TranscriptPolisher.isPlausibleEdit(
+            of: original, "I think we should meet on Wednesday at 3 to talk about the budget."
+        ))
+        #expect(!TranscriptPolisher.isPlausibleEdit(of: original, "Meeting Wednesday."))
+        #expect(!TranscriptPolisher.isPlausibleEdit(
+            of: original,
+            original + " Here is a summary of the key points you raised and some suggestions for the agenda."
+        ))
+    }
 }

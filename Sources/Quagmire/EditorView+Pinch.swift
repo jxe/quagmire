@@ -658,9 +658,17 @@ extension EditorView {
             }
             return
         }
+        // "next item", "next item indented" and "next item out" split one
+        // recording into several list items.
+        let items = DictatedItems.split(transcript)
         mutate("Insert Dictation") {
-            document.mutate(blockID) { current in
-                current = current.withText(AttributedString(transcript))
+            if items.count > 1 {
+                document.replaceSubtree(blockID, with: DictatedItems.blocks(for: items, replacing: block))
+            } else {
+                let text = items.first?.text ?? transcript
+                document.mutate(blockID) { current in
+                    current = current.withText(AttributedString(text))
+                }
             }
         }
         if isStillWaitingAtInsertedBlock {
