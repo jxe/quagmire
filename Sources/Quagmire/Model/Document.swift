@@ -1216,10 +1216,27 @@ public final class Document: @MainActor Identifiable {
         } else {
             let nextPosition = last + 1
             if nextPosition >= siblings.count {
-                guard let parentID, let parentBlock = find(parentID) else { return nil }
-                let grandparentID = parent(of: parentID)
-                let outerSiblings: [Block] = grandparentID.flatMap(find)?.children ?? children
-                guard let parentIndex = outerSiblings.firstIndex(where: { $0.id == parentBlock.id }) else { return nil }
+                guard let parentID, var parentBlock = find(parentID) else { return nil }
+                var grandparentID = parent(of: parentID)
+                var outerSiblings: [Block] = grandparentID.flatMap(find)?.children ?? children
+                guard var parentIndex = outerSiblings.firstIndex(where: { $0.id == parentBlock.id }) else { return nil }
+                // A heading that ends its parent heading's section shares
+                // that section's end: landing just after it would be folded
+                // straight back into it. Climb through such headings to the
+                // first one with something after it.
+                if !movedBlocksAreHeadings {
+                    while parentBlock.isHeading, parentIndex + 1 >= outerSiblings.count,
+                          let enclosingID = grandparentID,
+                          let enclosing = find(enclosingID), enclosing.isHeading {
+                        parentBlock = enclosing
+                        grandparentID = parent(of: enclosingID)
+                        outerSiblings = grandparentID.flatMap(find)?.children ?? children
+                        guard let index = outerSiblings.firstIndex(where: { $0.id == enclosingID }) else { return nil }
+                        parentIndex = index
+                    }
+                    // The last section of the page: nowhere further down.
+                    if parentBlock.isHeading, parentIndex + 1 >= outerSiblings.count { return nil }
+                }
                 let nextOuterPosition = parentIndex + 1
                 if nextOuterPosition < outerSiblings.count,
                    outerSiblings[nextOuterPosition].isHeading,

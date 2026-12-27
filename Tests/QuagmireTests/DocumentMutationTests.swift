@@ -322,6 +322,50 @@ struct DocumentMutationTests {
         #expect(doc.children[2].children.count == 1)
     }
 
+    @Test func slideDownAtEndOfLastSubsectionEntersNextSection() {
+        // [H1 Title {H2 Sub {p, x, y}}, H1 Next {z}]
+        // Option-Down on x+y (the end of Sub, which ends Title) lands them
+        // at the top of Next instead of being refolded back into Sub.
+        let doc = Document(
+            id: DocumentID("test"),
+            children: [
+                .heading(level: .h1, text: AttributedString("Title"), children: [
+                    .heading(level: .h2, text: AttributedString("Sub"), children: [
+                        .bullet(text: AttributedString("p")),
+                        .paragraph(text: AttributedString("x")),
+                        .paragraph(text: AttributedString("y"))
+                    ])
+                ]),
+                .heading(level: .h1, text: AttributedString("Next"), children: [
+                    .paragraph(text: AttributedString("z"))
+                ])
+            ]
+        )
+        let sub = doc.children[0].children[0]
+        let xID = sub.children[1].id
+        let yID = sub.children[2].id
+        let zID = doc.children[1].children[0].id
+        #expect(doc.slideSiblings([xID, yID], by: 1))
+        doc.enforceHeadingContainment()
+        #expect(doc.children[0].children[0].children.map(\.id) == [sub.children[0].id])
+        #expect(doc.children[1].children.map(\.id) == [xID, yID, zID])
+    }
+
+    @Test func slideDownAtEndOfLastSectionDoesNothing() {
+        let doc = Document(
+            id: DocumentID("test"),
+            children: [
+                .heading(level: .h1, text: AttributedString("Title"), children: [
+                    .heading(level: .h2, text: AttributedString("Sub"), children: [
+                        .paragraph(text: AttributedString("x"))
+                    ])
+                ])
+            ]
+        )
+        let xID = doc.children[0].children[0].children[0].id
+        #expect(!doc.canSlideSiblings([xID], by: 1))
+    }
+
     @Test func slideHeadingUpStopsJustUnderPageTitle() {
         // [H1 Title {a, b}, H1 Next {}, H1 Later {c}]
         // Option-Up on Next lands it just under the title line; the title's
