@@ -43,7 +43,21 @@ struct DictatedItemsTests {
     @Test func phrasesInsideSentencesStayText() {
         #expect(split("The next item on my list is bread.") == ["The next item on my list is bread."])
         #expect(split("I forgot the next item.") == ["I forgot the next item."])
-        #expect(split("Buy milk next item call mom") == ["Buy milk next item call mom"])
+        #expect(split("Our agenda next item is bread") == ["Our agenda next item is bread"])
+    }
+
+    @Test func commandsCountWithoutPunctuation() {
+        #expect(split("Buy milk next item call mom") == ["Buy milk", "Call mom"])
+        #expect(split("9 to 11 next item indented deep work next item out 11 to 1")
+            == ["9 to 11", "  Deep work", "11 to 1"])
+        #expect(split("Ask Sam to call her next item do that") == ["Ask Sam to call her", "Do that"])
+        #expect(split("Eggs next item out of office note") == ["Eggs", "Out of office note"])
+    }
+
+    @Test func splitSurvivesTheRecognizerDroppingPunctuation() {
+        #expect(split("Buy milk. Next item.") == ["Buy milk."])
+        #expect(split("Buy milk. Next item. Call") == ["Buy milk.", "Call"])
+        #expect(split("Buy milk next item call mom") == ["Buy milk", "Call mom"])
     }
 
     @Test func itemsAreCapitalized() {
