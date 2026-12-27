@@ -150,6 +150,20 @@ struct PinchDictationDraft {
         }
     }
 
+    /// The rows the live preview draws: the preview block alone, or, once a
+    /// spoken list command has been heard, the items it will become, each
+    /// with its depth below the first.
+    var previewRows: [(block: Block, level: Int)] {
+        let items = DictatedItems.split(latestTranscript, keepingOpenItem: true)
+        guard items.count > 1 else { return [(block, 0)] }
+        return DictatedItems.rows(for: items, replacing: block.withText(AttributedString()))
+    }
+
+    /// Whether the transcript so far holds a spoken list command.
+    var heardListCommand: Bool {
+        DictatedItems.hasCommands(latestTranscript)
+    }
+
     private mutating func refreshPreviewBlock() {
         switch style {
         case .contextual:
@@ -488,6 +502,16 @@ extension EditorView {
         )
     }
 
+    /// The spoken-command tip under a locked pinch, until the commands have
+    /// split a few recordings. Once one is heard it names the others.
+    var pinchListCommandHint: String? {
+        guard pinchDictation != nil, dictatedListCommandUses < 3 else { return nil }
+        if pinchDictationDraft?.heardListCommand == true {
+            return "Say \u{201C}next item indented\u{201D} or \u{201C}next item out\u{201D} to nest"
+        }
+        return "Say \u{201C}next item\u{201D} to start another item"
+    }
+
     func updatePinchDictationDraft(_ rawText: String) {
         guard let draft = pinchDictationDraft else { return }
         pinchDictationDraft = draft.replacingText(with: rawText)
@@ -529,23 +553,49 @@ extension EditorView {
             prevDepth: previous?.depth ?? 0
         )
 
-        rowView(
-            for: Binding(
-                get: { pinchDictationDraft?.block ?? draft.block },
-                set: { updated in
-                    guard var current = pinchDictationDraft else { return }
-                    current.block = updated
-                    pinchDictationDraft = current
+        let rows = draft.previewRows
+        Group {
+            if rows.count > 1 {
+                // Spoken list commands: draw the items the recording will
+                // become, so "next item" starts a new row as it is said.
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(rows.indices, id: \.self) { index in
+                        let row = rows[index]
+                        rowView(
+                            for: .constant(row.block),
+                            depth: depth + row.level,
+                            numberingIndex: nil,
+                            selectedIDs: [],
+                            isProvisionalText: true
+                        )
+                        .padding(.top, index == 0 ? 0 : BlockSpacing.gap(
+                            before: VisibleRowKind(row.block.kind),
+                            depth: depth + row.level,
+                            after: VisibleRowKind(rows[index - 1].block.kind),
+                            prevDepth: depth + rows[index - 1].level
+                        ))
+                    }
                 }
-            ),
-            depth: depth,
-            numberingIndex: nil,
-            selectedIDs: [],
-            isProvisionalText: true,
-            // Fades in with the slide toward typing and pops big once armed.
-            provisionalCaretOpacity: pinchTypeArmed ? 1 : (pinchLock == .none ? Double(pinchTypeProgress) : 0),
-            provisionalCaretArmed: pinchTypeArmed
-        )
+            } else {
+                rowView(
+                    for: Binding(
+                        get: { pinchDictationDraft?.block ?? draft.block },
+                        set: { updated in
+                            guard var current = pinchDictationDraft else { return }
+                            current.block = updated
+                            pinchDictationDraft = current
+                        }
+                    ),
+                    depth: depth,
+                    numberingIndex: nil,
+                    selectedIDs: [],
+                    isProvisionalText: true,
+                    // Fades in with the slide toward typing and pops big once armed.
+                    provisionalCaretOpacity: pinchTypeArmed ? 1 : (pinchLock == .none ? Double(pinchTypeProgress) : 0),
+                    provisionalCaretArmed: pinchTypeArmed
+                )
+            }
+        }
         .overlay {
             // The lock slide's progress cue: the screen edge beside this
             // row lights red. Once the lock arms, the bar stays lit until the
@@ -661,6 +711,7 @@ extension EditorView {
         // "next item", "next item indented" and "next item out" split one
         // recording into several list items.
         let items = DictatedItems.split(transcript)
+        if items.count > 1 { dictatedListCommandUses += 1 }
         mutate("Insert Dictation") {
             if items.count > 1 {
                 document.replaceSubtree(blockID, with: DictatedItems.blocks(for: items, replacing: block))

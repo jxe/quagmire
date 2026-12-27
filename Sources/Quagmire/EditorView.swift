@@ -121,6 +121,9 @@ public struct EditorView: View {
     /// (`armed`), or released there so recording continues hands-free
     /// (`held`). See `PinchLockPhase`.
     @State var pinchLock: PinchLockPhase = .none
+    /// Recordings the spoken list commands have split. The locked pinch
+    /// teaches the commands until they have been used a few times.
+    @AppStorage("Quagmire.dictatedListCommandUses") var dictatedListCommandUses = 0
     /// Fixed when the gap first opens, from where the fingers were then.
     @State var pinchLockZone: PinchLockZone?
     /// Slide toward arming the lock, 0…1, while it is not yet armed.
@@ -592,6 +595,7 @@ public struct EditorView: View {
                     PinchLockOverlay(
                         isHeld: pinchLock == .held,
                         style: pinchInsertStyle,
+                        hint: pinchListCommandHint,
                         onToggle: togglePinchInsertStyle,
                         onFinish: { finishLockedPinch() }
                     )

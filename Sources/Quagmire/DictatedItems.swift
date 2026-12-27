@@ -30,7 +30,11 @@ public enum DictatedItems {
     /// The items in `transcript`, in order. Command phrases are removed.
     /// Returns one item holding the trimmed transcript when it has no
     /// commands (or nothing at all when it is blank).
-    public static func split(_ transcript: String) -> [Item] {
+    ///
+    /// `keepingOpenItem` is for a transcript still being spoken: a command
+    /// at its very end leaves an empty item there, so the new item shows as
+    /// soon as the command is said.
+    public static func split(_ transcript: String, keepingOpenItem: Bool = false) -> [Item] {
         let commands = commandMatches(in: transcript)
         guard !commands.isEmpty else {
             let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -51,7 +55,12 @@ public enum DictatedItems {
             }
             cursor = range.upperBound
         }
-        appendItem(transcript[cursor...], level: pendingLevel, to: &items)
+        let rest = transcript[cursor...]
+        if keepingOpenItem, !items.isEmpty, tidy(rest).isEmpty {
+            items.append(Item(level: min(pendingLevel, items[items.count - 1].level + 1), text: ""))
+        } else {
+            appendItem(rest, level: pendingLevel, to: &items)
+        }
         return items
     }
 
@@ -90,6 +99,20 @@ public enum DictatedItems {
         tops[0] = make(first.text, inserted.id)
         tops[0].children = children + inserted.children
         return tops
+    }
+
+    /// `blocks(for:replacing:)` in reading order, each with its depth below
+    /// the first: what a live preview draws before the blocks exist.
+    public static func rows(for items: [Item], replacing inserted: Block) -> [(block: Block, level: Int)] {
+        var rows: [(block: Block, level: Int)] = []
+        func walk(_ blocks: [Block], level: Int) {
+            for block in blocks {
+                rows.append((block, level))
+                walk(block.children, level: level + 1)
+            }
+        }
+        walk(blocks(for: items, replacing: inserted), level: 0)
+        return rows
     }
 
     /// Each item becomes a block, and the deeper items right after it become

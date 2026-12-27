@@ -81,4 +81,23 @@ struct DictatedItemsTests {
         #expect(sections[0].children.map { String($0.text.characters) } == ["Gym."])
         #expect(sections[0].children[0].children.map { String($0.text.characters) } == ["Legs."])
     }
+
+    @Test func liveTranscriptShowsTheOpenItem() {
+        let live = { (t: String) in
+            DictatedItems.split(t, keepingOpenItem: true).map { String(repeating: "  ", count: $0.level) + $0.text }
+        }
+        #expect(live("Buy milk. Next item") == ["Buy milk.", ""])
+        #expect(live("Buy milk. Next item indented.") == ["Buy milk.", "  "])
+        #expect(live("Buy milk. Next item, call") == ["Buy milk.", "Call"])
+        #expect(live("Next item") == [])
+        #expect(split("Buy milk. Next item") == ["Buy milk."])
+    }
+
+    @Test func previewRowsFollowTheNesting() {
+        let rows = DictatedItems.rows(
+            for: DictatedItems.split("A. Next item indented. B. Next item out. C."),
+            replacing: .bullet(text: AttributedString())
+        )
+        #expect(rows.map { "\($0.level):\(String($0.block.text.characters))" } == ["0:A.", "1:B.", "0:C."])
+    }
 }

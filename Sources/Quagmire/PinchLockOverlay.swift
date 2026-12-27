@@ -126,6 +126,8 @@ struct PinchRecordingIndicator: View {
 struct PinchLockOverlay: View {
     let isHeld: Bool
     let style: PinchInsertStyle
+    /// A line above the toggles teaching the spoken list commands.
+    var hint: String? = nil
     let onToggle: (PinchInsertStyle) -> Void
     let onFinish: () -> Void
 
@@ -135,15 +137,30 @@ struct PinchLockOverlay: View {
                 captureLayer
             }
 
-            GlassEffectContainer(spacing: 12) {
-                HStack(spacing: 12) {
-                    toggle("Heading", systemImage: "textformat.size", style: .heading)
-                    if isHeld {
-                        stopButton
+            VStack(spacing: 10) {
+                if let hint {
+                    Text(hint)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .glassEffect(.regular, in: Capsule())
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                        .id(hint)
+                }
+                GlassEffectContainer(spacing: 12) {
+                    HStack(spacing: 12) {
+                        toggle("Heading", systemImage: "textformat.size", style: .heading)
+                        if isHeld {
+                            stopButton
+                        }
+                        toggle("Indent", systemImage: "increase.indent", style: .indentedBullet)
                     }
-                    toggle("Indent", systemImage: "increase.indent", style: .indentedBullet)
                 }
             }
+            .animation(.easeOut(duration: 0.2), value: hint)
             .padding(.bottom, 18)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
