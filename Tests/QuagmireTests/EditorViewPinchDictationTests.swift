@@ -312,6 +312,30 @@ struct EditorViewPinchDictationTests {
         #expect(host.persistCalls == 1)
     }
 
+    @Test func caretDictationWithListCommandsAddsItemsAfterTheBlock() {
+        let child = Block.bullet(text: AttributedString("existing child"))
+        var editing = Block.bullet(text: AttributedString("Groceries:"))
+        editing.children = [child]
+        let after = Block.paragraph(text: AttributedString("after"))
+        let document = Document(id: DocumentID("test"), children: [editing, after])
+        let state = EditorState()
+        state.enterEditMode(on: editing.id)
+        let editor = EditorView(document: document, state: state, host: PinchDictationTestHost())
+        editor.installUndoApply()
+        editor.wireEditorCommands()
+
+        let inserted = editor.editorCommands.insertText(
+            "Milk. Next item indented. Oat milk. Next item out. Call mom.", editing.id
+        )
+
+        #expect(inserted)
+        let texts = document.children.map { String($0.text.characters) }
+        #expect(texts == ["Groceries: Milk.", "Call mom.", "after"])
+        let target = document.find(editing.id)!
+        #expect(target.children.map { String($0.text.characters) } == ["existing child", "Oat milk."])
+        #expect(document.children[1].id != editing.id)
+    }
+
     @Test func delayedExternalTextLandsAtTheRememberedCaretAfterEditingEnds() {
         let editing = Block.paragraph(text: AttributedString("Before after"))
         let document = Document(id: DocumentID("test"), children: [editing])

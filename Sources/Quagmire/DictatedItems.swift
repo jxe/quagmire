@@ -64,6 +64,15 @@ public enum DictatedItems {
         return items
     }
 
+    /// A live transcript as it will land: one line per item, indented by
+    /// level, so the split shows while recording. Unchanged without commands.
+    public static func preview(_ transcript: String) -> String {
+        let items = split(transcript)
+        guard items.count > 1 else { return transcript }
+        return items.map { String(repeating: "    ", count: $0.level) + $0.text }
+            .joined(separator: "\n")
+    }
+
     /// Whether `transcript` holds at least one command.
     public static func hasCommands(_ transcript: String) -> Bool {
         !commandMatches(in: transcript).isEmpty

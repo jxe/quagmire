@@ -100,4 +100,9 @@ struct DictatedItemsTests {
         )
         #expect(rows.map { "\($0.level):\(String($0.block.text.characters))" } == ["0:A.", "1:B.", "0:C."])
     }
+
+    @Test func previewShowsOneLinePerItem() {
+        #expect(DictatedItems.preview("A. Next item indented. B. Next item out. C.") == "A.\n    B.\nC.")
+        #expect(DictatedItems.preview("just talking") == "just talking")
+    }
 }

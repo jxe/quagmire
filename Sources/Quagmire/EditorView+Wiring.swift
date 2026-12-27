@@ -258,7 +258,7 @@ extension EditorView {
         }
         editorCommands.previewText = { text, target in
             guard !readOnly, state.editingBlock == target else { return false }
-            return undoController.previewTextInActiveEditor?(text) == true
+            return undoController.previewTextInActiveEditor?(DictatedItems.preview(text)) == true
         }
         editorCommands.moveDraggedBlocks = { ids, destination in
             Task { @MainActor in
@@ -272,6 +272,58 @@ extension EditorView {
     /// if focus moved meanwhile, keep the captured block and insert where its
     /// caret was then (see `activeEditingBlock`), or append without one.
     func insertExternalText(_ rawText: String, into target: BlockID) -> Bool {
+        guard !readOnly else { return false }
+        // Spoken list commands: the first item goes in at the caret and the
+        // rest become list items after the block.
+        let items = DictatedItems.split(rawText)
+        DictationHint.noteRecording(usedCommands: items.count > 1)
+        if items.count > 1 {
+            guard insertExternalPlainText(items[0].text, into: target) else { return false }
+            insertDictatedItems(Array(items.dropFirst()), after: target)
+            return true
+        }
+        return insertExternalPlainText(items.first?.text ?? rawText, into: target)
+    }
+
+    /// Items after the first of a dictation inserted at `target`'s caret,
+    /// as list items following it. Levels count from the target, so items
+    /// one level in become its children when it can hold them.
+    private func insertDictatedItems(_ items: [DictatedItems.Item], after target: BlockID) {
+        guard let block = document.find(target), let path = document.path(to: target),
+              let index = path.last else { return }
+        // The first item is the target itself: give the rest a level-0 anchor.
+        let anchored = [DictatedItems.Item(level: 0, text: "-")] + items.map {
+            DictatedItems.Item(level: $0.level, text: $0.text)
+        }
+        // A fresh block of the target's list kind: the target's own id and
+        // children must not travel into the new items.
+        let listKind: Block
+        switch block.kind {
+        case .numbered: listKind = .numbered(text: AttributedString())
+        case .todo: listKind = .todo(text: AttributedString(), done: false)
+        default: listKind = .bullet(text: AttributedString())
+        }
+        let blocks = DictatedItems.blocks(for: anchored, replacing: listKind)
+        let children = blocks[0].children
+        let followers = Array(blocks.dropFirst())
+        let parent = document.parent(of: target)
+        mutate("Insert Dictation") {
+            if !children.isEmpty {
+                if block.isContainer {
+                    document.insertSubtrees(children, at: DropPath(parent: target, position: block.children.count))
+                } else {
+                    document.insertSubtrees(children, at: DropPath(parent: parent, position: index + 1))
+                }
+            }
+            if !followers.isEmpty {
+                let position = (document.path(to: target)?.last ?? index) + 1
+                    + (block.isContainer ? 0 : children.count)
+                document.insertSubtrees(followers, at: DropPath(parent: parent, position: position))
+            }
+        }
+    }
+
+    private func insertExternalPlainText(_ rawText: String, into target: BlockID) -> Bool {
         guard !readOnly else { return false }
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let block = document.find(target) else { return false }

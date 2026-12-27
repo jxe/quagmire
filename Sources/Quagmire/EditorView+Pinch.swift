@@ -502,10 +502,11 @@ extension EditorView {
         )
     }
 
-    /// The spoken-command tip under a locked pinch, until the commands have
-    /// split a few recordings. Once one is heard it names the others.
+    /// The spoken-command tip above a locked pinch's toggles, while
+    /// `DictationHint` still has something to teach. Once a command is
+    /// heard it names the others.
     var pinchListCommandHint: String? {
-        guard pinchDictation != nil, dictatedListCommandUses < 3 else { return nil }
+        guard pinchDictation != nil, DictationHint.isShown else { return nil }
         if pinchDictationDraft?.heardListCommand == true {
             return "Say \u{201C}next item indented\u{201D} or \u{201C}next item out\u{201D} to nest"
         }
@@ -514,7 +515,12 @@ extension EditorView {
 
     func updatePinchDictationDraft(_ rawText: String) {
         guard let draft = pinchDictationDraft else { return }
-        pinchDictationDraft = draft.replacingText(with: rawText)
+        let updated = draft.replacingText(with: rawText)
+        // A light tick as a spoken command opens the next row.
+        if updated.previewRows.count > draft.previewRows.count {
+            Haptics.light(enabled: configuration.isHapticFeedbackEnabled)
+        }
+        pinchDictationDraft = updated
     }
 
     func pinchDictationDraftBinding(for blockID: BlockID) -> Binding<Block>? {
@@ -711,7 +717,7 @@ extension EditorView {
         // "next item", "next item indented" and "next item out" split one
         // recording into several list items.
         let items = DictatedItems.split(transcript)
-        if items.count > 1 { dictatedListCommandUses += 1 }
+        DictationHint.noteRecording(usedCommands: items.count > 1)
         mutate("Insert Dictation") {
             if items.count > 1 {
                 document.replaceSubtree(blockID, with: DictatedItems.blocks(for: items, replacing: block))
