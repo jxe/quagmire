@@ -3147,21 +3147,48 @@ public struct EditorView: View {
     func insertEmptySiblingAfter(_ id: BlockID) -> Bool {
         guard document.find(id) != nil, !document.isRegionBlock(id) else { return false }
         let newBlock = Block.paragraph(text: AttributedString())
-        // Always insert as the next sibling under the source's parent — even
-        // containers with children (toggles, lists) get a peer below, not a
-        // nested first-child. Headings auto-refold their body via
-        // enforceHeadingContainment(), so a sibling inserted after a heading
-        // lands at the end of its section as expected.
-        let parentID = document.parent(of: id)
-        let siblings: [Block] = parentID.flatMap(document.find)?.children ?? document.children
-        let i = siblings.firstIndex(where: { $0.id == id }) ?? siblings.count - 1
-        let dropPath = DropPath(parent: parentID, position: i + 1)
+        // Insert as the next sibling — even containers with children
+        // (toggles, lists) get a peer below, not a nested first-child.
+        // Headings auto-refold their body via enforceHeadingContainment(), so
+        // a sibling inserted after a heading lands at the end of its section.
+        let dropPath = emptySiblingDropPath(after: id)
 
         mutate("New Block") {
             document.insertSubtree(newBlock, at: dropPath)
         }
         transferFocus(to: .nav(cursor: id))
         return true
+    }
+
+    /// Where Cmd+Return's new paragraph goes: right after `id`, at the indent
+    /// of the line that follows it. When `id` is the last child of a list item,
+    /// toggle or quote, the next line is shallower, so the paragraph climbs
+    /// out to sit just after that ancestor instead of staying nested. It never
+    /// climbs out of a heading's section or a read-only region, and at the end
+    /// of the document (no following line) it stays a plain sibling of `id`.
+    func emptySiblingDropPath(after id: BlockID) -> DropPath {
+        func siblings(under parentID: BlockID?) -> [Block] {
+            parentID.flatMap(document.find)?.children ?? document.children
+        }
+        func dropPath(after anchor: BlockID) -> DropPath {
+            let parentID = document.parent(of: anchor)
+            let list = siblings(under: parentID)
+            let i = list.firstIndex(where: { $0.id == anchor }) ?? list.count - 1
+            return DropPath(parent: parentID, position: i + 1)
+        }
+
+        var anchor = id
+        while true {
+            let parentID = document.parent(of: anchor)
+            if siblings(under: parentID).last?.id != anchor { return dropPath(after: anchor) }
+            // End of the document: no following line to match.
+            guard let parentID, let parent = document.find(parentID) else { return dropPath(after: id) }
+            // A heading's body isn't drawn indented, and a read-only region
+            // can't take the new row, so stop climbing at either.
+            if case .heading = parent.kind { return dropPath(after: anchor) }
+            if document.isRegionBlock(parentID) { return dropPath(after: anchor) }
+            anchor = parentID
+        }
     }
 
     private func followUpBlock(after block: Block, withText text: AttributedString) -> Block {
