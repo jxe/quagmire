@@ -43,7 +43,34 @@ struct DictatedItemsTests {
     @Test func phrasesInsideSentencesStayText() {
         #expect(split("The next item on my list is bread.") == ["The next item on my list is bread."])
         #expect(split("I forgot the next item.") == ["I forgot the next item."])
-        #expect(split("Buy milk next item call mom") == ["Buy milk next item call mom"])
+        #expect(split("Next item is bread, then eggs.") == ["Next item is bread, then eggs."])
+        #expect(split("The next item's price went up.") == ["The next item's price went up."])
+    }
+
+    @Test func unpunctuatedCommandsMidFlowSplit() {
+        // How the live recognizer usually writes a command spoken without
+        // a pause: no punctuation around it.
+        #expect(split("Buy milk next item call mom") == ["Buy milk", "Call mom"])
+        #expect(split("Groceries next item indented eggs next item bread next item out laundry")
+            == ["Groceries", "  Eggs", "  Bread", "Laundry"])
+        #expect(split("Buy milk Next item call mom.") == ["Buy milk", "Call mom."])
+        #expect(split("Buy milk. Next, item call mom.") == ["Buy milk.", "Call mom."])
+        #expect(split("Ask Sam to call her next item do that") == ["Ask Sam to call her", "Do that"])
+        #expect(split("Eggs next item out of office note") == ["Eggs", "Out of office note"])
+        #expect(split("Eggs. Next item. Indented. Yolks.") == ["Eggs.", "  Yolks."])
+        #expect(split("Our agenda next item is bread") == ["Our agenda next item is bread"])
+    }
+
+    @Test func realRecognizerRevisionsKeepTheSplit() {
+        // Live DictationTranscriber results (livePreset, contextual strings)
+        // for synthesized speech: the comma it first puts before "next item"
+        // disappears once more speech follows, and the final has none.
+        let live = { (t: String) in DictatedItems.split(t, keepingOpenItem: true).count }
+        #expect(live("Buy milk, next item") == 2)
+        #expect(live("Buy milk next item call") == 2)
+        #expect(live("Buy milk next item call mom about the weekend next item indented ask about dinner next time") == 3)
+        #expect(split("Buy milk next item call mom about the weekend next item indented ask about dinner next item out water the plants")
+            == ["Buy milk", "Call mom about the weekend", "  Ask about dinner", "Water the plants"])
     }
 
     @Test func itemsAreCapitalized() {

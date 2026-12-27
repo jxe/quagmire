@@ -7,9 +7,11 @@ import Foundation
 /// (or "outdented") one a level shallower. A transcript without a command
 /// is one item, so dictated paragraphs stay whole.
 ///
-/// A command counts only as a phrase of its own: the recognizer must have
-/// put punctuation (a pause) before or after it, and it must not follow a
-/// word like "the" or "my", so "the next item on my list is…" stays text.
+/// The recognizer seldom punctuates around a command spoken mid-flow
+/// ("buy milk next item call mom"), so no pause is needed. "next item"
+/// stays text only when it reads as part of a sentence: after a word like
+/// "the" or "my", or before one like "is" or "on", with no pause between
+/// ("the next item on my list is…", "next item is bread").
 public enum DictatedItems {
     public struct Item: Equatable, Sendable {
         /// Levels below the first item; never negative, and never more than
@@ -147,14 +149,20 @@ public enum DictatedItems {
     // MARK: - Matching
 
     private static let commandPattern = try! NSRegularExpression(
-        pattern: #"\bnext[ -]item\b(?:[,]?\s+(indented|indent(?:\s+it)?|in\s+dented|outdented|outdent|out)\b)?[.,;:!?…]*"#,
+        pattern: #"\bnext[\s,-]+item\b(?:[,.]?\s+(indented|indent(?:\s+it)?|in\s+dented|outdented|outdent|out(?!\s+of\b))\b)?[.,;:!?…]*"#,
         options: [.caseInsensitive]
     )
 
     /// Words that make "next item" part of a sentence ("the next item").
+    /// Words that also end an item ("call her", "do that") are left out.
     private static let attachingWords: Set<String> = [
-        "the", "a", "an", "my", "your", "our", "his", "her", "their", "its",
-        "this", "that", "each", "every", "any", "no", "which", "what", "whose",
+        "the", "a", "an", "my", "your", "our", "their", "its", "each", "every",
+    ]
+
+    /// Words that continue "next item" as a noun phrase ("next item is").
+    private static let continuingWords: Set<String> = [
+        "is", "was", "are", "were", "will", "which", "would", "should", "could", "can", "must",
+        "on", "of", "for", "that", "to", "from", "here", "there", "please",
     ]
 
     private static let boundaryCharacters = CharacterSet(charactersIn: ".,;:!?…—–-\n")
@@ -173,10 +181,14 @@ public enum DictatedItems {
                !endsWithBoundary(before) {
                 return nil
             }
-            let pausedBefore = before.allSatisfy(\.isWhitespace) || endsWithBoundary(before)
-            let pausedAfter = after.allSatisfy(\.isWhitespace)
-                || matched.last.map { isBoundary($0) } == true
-            guard pausedBefore || pausedAfter else { return nil }
+            let pausedAfter = matched.last.map { isBoundary($0) } == true
+            if !pausedAfter, after.first == "'" { return nil }  // "next item's"
+            let followingWord = after.split(whereSeparator: { !$0.isLetter && $0 != "'" }).first
+                .map { $0.lowercased() }
+            if !pausedAfter, let followingWord, continuingWords.contains(followingWord),
+               after.first?.isWhitespace == true {
+                return nil
+            }
 
             let command: Command
             if match.range(at: 1).location == NSNotFound {
