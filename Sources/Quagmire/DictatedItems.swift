@@ -2,16 +2,22 @@ import Foundation
 
 /// Spoken list commands in a dictated transcript.
 ///
-/// "next item" ends the current item and starts a sibling, "next item
-/// indented" (or "indent") starts one a level deeper, and "next item out"
-/// (or "outdented") one a level shallower. A transcript without a command
-/// is one item, so dictated paragraphs stay whole.
+/// "bullet" starts a top-level item, "sub bullet" one a level in and
+/// "sub sub bullet" two in: absolute levels within the recording, so one
+/// misheard command can't shift every item after it. "next item" starts a
+/// sibling, "next item indented" one a level deeper and "next item out" one
+/// a level shallower. The two kinds mix. A transcript without a command is
+/// one paragraph; one that starts with "bullet" is a list even with a single
+/// item.
 ///
-/// The recognizer seldom punctuates around a command spoken mid-flow
-/// ("buy milk next item call mom"), so no pause is needed. "next item"
-/// stays text only when it reads as part of a sentence: after a word like
-/// "the" or "my", or before one like "is" or "on", with no pause between
-/// ("the next item on my list is…", "next item is bread").
+/// The live recognizer seldom punctuates around a command spoken mid-flow
+/// ("buy milk bullet call mom"), so no pause is needed. A command stays
+/// text only when it reads as part of a sentence: after a word like "the"
+/// or "a", or before one like "is", "on" or "points", with no pause between
+/// ("the next item on my list", "he dodged a bullet", "bullet points").
+/// Where the recognizer reports word timing, `punctuatingPauses` marks
+/// real pauses around commands with commas, which then win over those
+/// sentence rules.
 public enum DictatedItems {
     public struct Item: Equatable, Sendable {
         /// Levels below the first item; never negative, and never more than
@@ -27,6 +33,8 @@ public enum DictatedItems {
 
     enum Command: Equatable {
         case sibling, indent, outdent
+        /// "bullet" (0), "sub bullet" (1), "sub sub bullet" (2).
+        case level(Int)
     }
 
     /// The items in `transcript`, in order. Command phrases are removed.
@@ -54,6 +62,7 @@ public enum DictatedItems {
             case .sibling: pendingLevel = level
             case .indent: pendingLevel = items.isEmpty ? 0 : level + 1
             case .outdent: pendingLevel = max(0, level - 1)
+            case .level(let absolute): pendingLevel = absolute
             }
             cursor = range.upperBound
         }
@@ -69,13 +78,14 @@ public enum DictatedItems {
     /// A live transcript as it will land: one line per item, indented by
     /// level, so the split shows while recording. Unchanged without commands.
     public static func preview(_ transcript: String) -> String {
+        guard hasCommands(transcript) else { return transcript }
         let items = split(transcript)
-        guard items.count > 1 else { return transcript }
         return items.map { String(repeating: "    ", count: $0.level) + $0.text }
             .joined(separator: "\n")
     }
 
-    /// Whether `transcript` holds at least one command.
+    /// Whether `transcript` holds at least one command, so it lands as list
+    /// items rather than as a paragraph.
     public static func hasCommands(_ transcript: String) -> Bool {
         !commandMatches(in: transcript).isEmpty
     }
@@ -83,6 +93,7 @@ public enum DictatedItems {
     /// The phrases to give a recognizer as hints, so it hears the commands
     /// as words rather than near misses.
     public static let spokenPhrases = [
+        "bullet", "sub bullet", "sub sub bullet",
         "next item", "next item indented", "next item out", "next item outdented",
     ]
 
@@ -149,56 +160,154 @@ public enum DictatedItems {
     // MARK: - Matching
 
     private static let commandPattern = try! NSRegularExpression(
-        pattern: #"\bnext[\s,-]+item\b(?:[,.]?\s+(indented|indent(?:\s+it)?|in\s+dented|outdented|outdent|out(?!\s+of\b))\b)?[.,;:!?…]*"#,
+        pattern: #"\b(?:(next[\s,-]+item\b(?:[,.]?\s+(indented|indent(?:\s+it)?|in\s+dented|outdented|outdent|out(?!\s+of\b))(?![a-z]))?)|((?:sub[\s-]*){0,2})bullet\b)[.,;:!?…]*"#,
         options: [.caseInsensitive]
     )
 
-    /// Words that make "next item" part of a sentence ("the next item").
+    /// Words that make a command part of a sentence ("the next item").
     /// Words that also end an item ("call her", "do that") are left out.
     private static let attachingWords: Set<String> = [
         "the", "a", "an", "my", "your", "our", "their", "its", "each", "every",
     ]
 
-    /// Words that continue "next item" as a noun phrase ("next item is").
+    /// More words that make "bullet" a noun ("one bullet", "silver bullet").
+    private static let bulletAttachingWords: Set<String> = [
+        "one", "another", "this", "first", "last", "silver", "magic", "rubber", "stray",
+    ]
+
+    /// Words that continue a command as a noun phrase ("next item is").
     private static let continuingWords: Set<String> = [
         "is", "was", "are", "were", "will", "which", "would", "should", "could", "can", "must",
-        "on", "of", "for", "that", "to", "from", "here", "there", "please",
+        "on", "of", "for", "that", "from", "here", "there", "please",
+    ]
+
+    /// More words that continue "bullet" ("bullet points", "bullet train").
+    private static let bulletContinuingWords: Set<String> = [
+        "point", "points", "train", "trains", "proof", "journal", "journals", "hole", "holes",
+        "wound", "wounds", "list", "lists", "form", "style", "casing", "casings", "and",
     ]
 
     private static let boundaryCharacters = CharacterSet(charactersIn: ".,;:!?…—–-\n")
 
-    static func commandMatches(in transcript: String) -> [(Range<String.Index>, Command)] {
+    /// `sentenceRules: false` finds every command phrase, even ones that
+    /// read as part of a sentence.
+    static func commandMatches(
+        in transcript: String,
+        sentenceRules: Bool = true
+    ) -> [(Range<String.Index>, Command)] {
         let whole = NSRange(transcript.startIndex..., in: transcript)
+        let ns = transcript as NSString
         return commandPattern.matches(in: transcript, range: whole).compactMap { match in
             guard let range = Range(match.range, in: transcript) else { return nil }
+            let isBullet = match.range(at: 1).location == NSNotFound
             let before = transcript[..<range.lowerBound]
             let matched = transcript[range]
             let after = transcript[range.upperBound...]
 
             let precedingWord = before.split(whereSeparator: { !$0.isLetter && $0 != "'" }).last
                 .map { $0.lowercased() }
-            if let precedingWord, attachingWords.contains(precedingWord),
-               !endsWithBoundary(before) {
+            if sentenceRules, let precedingWord, !endsWithBoundary(before),
+               attachingWords.contains(precedingWord)
+                || (isBullet && bulletAttachingWords.contains(precedingWord)) {
                 return nil
             }
             let pausedAfter = matched.last.map { isBoundary($0) } == true
-            if !pausedAfter, after.first == "'" { return nil }  // "next item's"
-            let followingWord = after.split(whereSeparator: { !$0.isLetter && $0 != "'" }).first
+            if sentenceRules, !pausedAfter, after.first == "'" { return nil }  // "next item's"
+            let followingWord = after.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" }).first
                 .map { $0.lowercased() }
-            if !pausedAfter, let followingWord, continuingWords.contains(followingWord),
-               after.first?.isWhitespace == true {
+            // "next item indented" is plainly a command, whatever follows.
+            let hasModifier = !isBullet && match.range(at: 2).location != NSNotFound
+            if sentenceRules, !pausedAfter, !hasModifier, let followingWord, after.first?.isWhitespace == true,
+               continuingWords.contains(followingWord)
+                || (isBullet && bulletContinuingWords.contains(followingWord)) {
                 return nil
             }
 
             let command: Command
-            if match.range(at: 1).location == NSNotFound {
+            if isBullet {
+                let prefix = match.range(at: 3).location == NSNotFound ? "" : ns.substring(with: match.range(at: 3))
+                command = .level(prefix.lowercased().components(separatedBy: "sub").count - 1)
+            } else if match.range(at: 2).location == NSNotFound {
                 command = .sibling
             } else {
-                let modifier = (transcript as NSString).substring(with: match.range(at: 1)).lowercased()
+                let modifier = ns.substring(with: match.range(at: 2)).lowercased()
                 command = modifier.hasPrefix("out") ? .outdent : .indent
             }
             return (range, command)
         }
+    }
+
+    // MARK: - Pauses
+
+    /// A word of a transcript with when it was spoken, in seconds, where
+    /// the recognizer reported it.
+    public struct TimedWord: Equatable, Sendable {
+        public var text: String
+        public var start: Double?
+        public var end: Double?
+
+        public init(text: String, start: Double?, end: Double?) {
+            self.text = text
+            self.start = start
+            self.end = end
+        }
+    }
+
+    /// The silence, in seconds, around a command that counts as a pause.
+    public static let pauseThreshold = 0.3
+
+    /// The words joined into a transcript, with a comma added wherever the
+    /// speaker paused right before or after a command and the recognizer
+    /// left no punctuation there. The comma tells `split` the phrase was
+    /// said as a command, even where it reads like part of a sentence.
+    public static func punctuatingPauses(_ words: [TimedWord], threshold: Double = pauseThreshold) -> String {
+        let text = words.map(\.text).joined()
+        // Character offsets where each word starts and ends in `text`.
+        var bounds: [(start: Int, end: Int)] = []
+        var offset = 0
+        for word in words {
+            bounds.append((offset, offset + word.text.count))
+            offset += word.text.count
+        }
+        func gap(before index: Int) -> Double? {
+            guard index > 0, index < words.count,
+                  let end = words[index - 1].end, let start = words[index].start else { return nil }
+            return start - end
+        }
+        func wordIndex(atOffset target: Int, starting: Bool) -> Int? {
+            bounds.firstIndex { starting ? $0.start <= target && target < $0.end : $0.start < target && target <= $0.end }
+        }
+
+        var insertions: [Int] = []  // character offsets to put a comma at
+        let characters = Array(text)
+        for (range, _) in commandMatches(in: text, sentenceRules: false) {
+            let lower = text.distance(from: text.startIndex, to: range.lowerBound)
+            let matchedEnd = text.distance(from: text.startIndex, to: range.upperBound)
+            var upper = matchedEnd
+            while upper > lower, isBoundary(characters[upper - 1]) { upper -= 1 }
+            // Before: only where no punctuation already ends the last word.
+            if let first = wordIndex(atOffset: lower, starting: true),
+               let gap = gap(before: first), gap >= threshold {
+                let end = trimmedEnd(of: bounds[first - 1], in: characters)
+                if end > 0, !isBoundary(characters[end - 1]) { insertions.append(end) }
+            }
+            // After: only where the phrase didn't already end in punctuation.
+            if upper == matchedEnd,
+               let last = wordIndex(atOffset: upper, starting: false),
+               let gap = gap(before: last + 1), gap >= threshold {
+                insertions.append(trimmedEnd(of: bounds[last], in: characters))
+            }
+        }
+        var result = characters
+        for offset in Set(insertions).sorted(by: >) { result.insert(",", at: offset) }
+        return String(result)
+    }
+
+    /// The offset just past a word's last non-space character.
+    private static func trimmedEnd(of bound: (start: Int, end: Int), in characters: [Character]) -> Int {
+        var end = bound.end
+        while end > bound.start, characters[end - 1].isWhitespace { end -= 1 }
+        return end
     }
 
     private static func endsWithBoundary(_ text: Substring) -> Bool {

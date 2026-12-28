@@ -154,8 +154,9 @@ struct PinchDictationDraft {
     /// spoken list command has been heard, the items it will become, each
     /// with its depth below the first.
     var previewRows: [(block: Block, level: Int)] {
+        guard DictatedItems.hasCommands(latestTranscript) else { return [(block, 0)] }
         let items = DictatedItems.split(latestTranscript, keepingOpenItem: true)
-        guard items.count > 1 else { return [(block, 0)] }
+        guard !items.isEmpty else { return [(block, 0)] }
         return DictatedItems.rows(for: items, replacing: block.withText(AttributedString()))
     }
 
@@ -508,9 +509,9 @@ extension EditorView {
     var pinchListCommandHint: String? {
         guard pinchDictation != nil, DictationHint.isShown else { return nil }
         if pinchDictationDraft?.heardListCommand == true {
-            return "Say \u{201C}next item indented\u{201D} or \u{201C}next item out\u{201D} to nest"
+            return "\u{201C}Sub bullet\u{201D} goes one level in, \u{201C}bullet\u{201D} back out"
         }
-        return "Say \u{201C}next item\u{201D} to start another item"
+        return "Say \u{201C}bullet\u{201D} to start each item"
     }
 
     func updatePinchDictationDraft(_ rawText: String) {
@@ -561,9 +562,9 @@ extension EditorView {
 
         let rows = draft.previewRows
         Group {
-            if rows.count > 1 {
+            if draft.heardListCommand {
                 // Spoken list commands: draw the items the recording will
-                // become, so "next item" starts a new row as it is said.
+                // become, so "bullet" starts a new row as it is said.
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(rows.indices, id: \.self) { index in
                         let row = rows[index]
@@ -714,12 +715,13 @@ extension EditorView {
             }
             return
         }
-        // "next item", "next item indented" and "next item out" split one
+        // "bullet", "sub bullet", "next item" and the like split one
         // recording into several list items.
         let items = DictatedItems.split(transcript)
-        DictationHint.noteRecording(usedCommands: items.count > 1)
+        let isList = DictatedItems.hasCommands(transcript) && !items.isEmpty
+        DictationHint.noteRecording(usedCommands: isList)
         mutate("Insert Dictation") {
-            if items.count > 1 {
+            if isList {
                 document.replaceSubtree(blockID, with: DictatedItems.blocks(for: items, replacing: block))
             } else {
                 let text = items.first?.text ?? transcript

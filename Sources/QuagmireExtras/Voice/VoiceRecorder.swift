@@ -140,7 +140,9 @@ public final class VoiceRecorder: VoiceRecording {
             var finalized: [String] = []
             var volatile = ""
             for try await result in transcriber.results {
-                let text = String(result.text.characters)
+                // Final results carry word timing (volatile ones don't):
+                // mark pauses around spoken list commands.
+                let text = (result.isFinal ? Self.punctuatingPauses(in: result.text) : String(result.text.characters))
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 if result.isFinal {
                     if !text.isEmpty { finalized.append(text) }
@@ -392,8 +394,22 @@ public final class VoiceRecorder: VoiceRecording {
         contentHints: [],
         transcriptionOptions: [.punctuation],
         reportingOptions: [.volatileResults],
-        attributeOptions: []
+        attributeOptions: [.audioTimeRange]
     )
+
+    /// A result's text with commas where the speaker paused around a
+    /// spoken list command (see `DictatedItems.punctuatingPauses`).
+    nonisolated static func punctuatingPauses(in text: AttributedString) -> String {
+        let words = text.runs.map { run in
+            let range = run.audioTimeRange
+            return DictatedItems.TimedWord(
+                text: String(text[run.range].characters),
+                start: range.map { $0.start.seconds },
+                end: range.map { $0.end.seconds }
+            )
+        }
+        return DictatedItems.punctuatingPauses(words)
+    }
 
     /// The spoken list commands, as hints so the recognizer hears them.
     nonisolated static var dictationContext: AnalysisContext {

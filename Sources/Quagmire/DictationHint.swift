@@ -9,8 +9,8 @@ public struct DictationHint: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("Say \u{201C}next item\u{201D} to start a new line,")
-            Text("\u{201C}next item indented\u{201D} or \u{201C}next item out\u{201D} to change level.")
+            Text("Say \u{201C}bullet\u{201D} to start each item,")
+            Text("\u{201C}sub bullet\u{201D} for one under it.")
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
@@ -18,8 +18,10 @@ public struct DictationHint: View {
         .accessibilityElement(children: .combine)
     }
 
-    static let recordingsKey = "quagmire.dictationHint.recordings"
-    static let commandUsesKey = "quagmire.dictationHint.commandUses"
+    // Versioned: a new set of commands starts the count again, so someone
+    // who used up the "next item" tip still sees the "bullet" one.
+    static let recordingsKey = "quagmire.dictationHint.v2.recordings"
+    static let commandUsesKey = "quagmire.dictationHint.v2.commandUses"
     static let recordingLimit = 12
     static let commandUseLimit = 3
 
