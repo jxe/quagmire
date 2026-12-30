@@ -363,6 +363,22 @@ struct BlockLayoutCacheTests {
         #expect(cache.structuralVersion == vAfterClosed &+ 1)
     }
 
+    @Test func foldingAHeadingRefreshesVisibleRowsWithoutExplicitInvalidation() {
+        let cache = BlockLayoutCache()
+        let child = Block.paragraph(text: AttributedString("child"))
+        let heading = Block.heading(level: .h2, text: AttributedString("heading"), children: [child])
+
+        let (open, _) = cache.currentVisibleRows(snapshot: [heading], isCollapsed: { _ in false })
+        #expect(open.map(\.id) == [heading.id, child.id])
+
+        let (folded, hidden) = cache.currentVisibleRows(
+            snapshot: [heading],
+            isCollapsed: { $0.id == heading.id }
+        )
+        #expect(folded.map(\.id) == [heading.id])
+        #expect(hidden == [child.id])
+    }
+
     @Test func snapshotChangeRefreshesVisibleRowsWithoutExplicitInvalidation() {
         let cache = BlockLayoutCache()
         let a = Block.paragraph(text: AttributedString("a"))

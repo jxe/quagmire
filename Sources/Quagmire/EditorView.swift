@@ -689,7 +689,6 @@ public struct EditorView: View {
                 if document.undoManager === undoController.undoManager {
                     document.undoManager = nil
                 }
-                state.onStructureChange = nil
                 #if os(macOS)
                 removeMacKeyMonitor()
                 #endif
@@ -2077,8 +2076,7 @@ public struct EditorView: View {
 
     /// Parent-body read path for the visible row projection. Route it through
     /// the same cache the gestures hit, while retaining an explicit observable
-    /// dependency on expansion state: a cache hit doesn't invoke
-    /// `isCollapsedSection` and would otherwise let SwiftUI drop that dependency.
+    /// dependency on expansion state.
     /// Active row projection before a move removes its source subtree. Shared
     /// by rendering, source-slot seeding, and per-tick destination resolution
     /// so all three operate on the identical outline/ordinary row sequence.

@@ -56,15 +56,6 @@ enum VisibleRowKind: Equatable {
     func childDepth(from depth: Int) -> Int {
         isHeading ? depth : depth + 1
     }
-
-    var isCollapsedContainer: Bool {
-        switch self {
-        case .toggle:
-            return true
-        default:
-            return false
-        }
-    }
 }
 
 /// Tree-aware visible-row layout entry. One per displayed block, in
@@ -644,9 +635,9 @@ final class BlockLayoutCache: RowSurfaceLayoutCache<BlockID> {
     // (drag onChanged, pinch update, auto-scroll's 16ms inner Task). The
     // tree shape doesn't change during an active gesture, so caching the
     // result for the duration of structurally-stable spans removes both
-    // tree walks from the hot path. Invalidated explicitly on document
-    // transactions and on expand/collapse state changes — both are wired by
-    // `EditorView` at mount.
+    // tree walks from the hot path. The key carries every block's fold state,
+    // so folding or unfolding a section misses the cache on its own;
+    // `EditorView` also invalidates explicitly on document transactions.
 
     private var cachedVisibleRows: [VisibleRow]?
     private var cachedHidden: Set<BlockID>?
@@ -659,8 +650,7 @@ final class BlockLayoutCache: RowSurfaceLayoutCache<BlockID> {
     private(set) var structuralVersion: UInt64 = 0
 
     /// Drop the cached structural-row layout. Called when the document's
-    /// block tree mutates (insert/delete/move/etc.) or when expand state
-    /// changes. Cheap — just nils two slots and bumps the version.
+    /// block tree mutates (insert/delete/move/etc.). Cheap — just nils two slots and bumps the version.
     func invalidateStructure() {
         cachedVisibleRows = nil
         cachedHidden = nil
@@ -672,8 +662,9 @@ final class BlockLayoutCache: RowSurfaceLayoutCache<BlockID> {
 
     /// Cached accessor for the visible-row layout. Rebuilds on miss using the
     /// provided `snapshot` + `isCollapsed` closure; subsequent calls return the
-    /// cached values without walking the tree. `isCollapsed` is invoked only
-    /// during rebuild — the cache itself holds no reference to editor state.
+    /// cached values without laying the rows out again. `isCollapsed` is asked
+    /// of every block on each call, to build the key; the cache itself holds
+    /// no reference to editor state.
     func currentVisibleRows(
         snapshot: [Block],
         isCollapsed: (Block) -> Bool
@@ -822,7 +813,7 @@ private struct StructuralCacheKey: Equatable {
                 id: block.id,
                 kind: kind,
                 childCount: block.children.count,
-                isCollapsed: kind.isCollapsedContainer && isCollapsed(block)
+                isCollapsed: isCollapsed(block)
             ))
             append(block.children, isCollapsed: isCollapsed, entries: &entries)
         }

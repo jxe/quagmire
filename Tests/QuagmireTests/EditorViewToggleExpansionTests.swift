@@ -190,8 +190,6 @@ struct EditorViewToggleExpansionTests {
         let doc = Document(id: DocumentID("test"), children: sections)
         let state = EditorState()
         let editor = EditorView(document: doc, state: state, host: TestHost())
-        let cache = editor.layoutCache
-        state.onStructureChange = { cache.invalidateStructure() }
 
         editor.foldAllHeadings()
 
@@ -210,6 +208,34 @@ struct EditorViewToggleExpansionTests {
         #expect(invalidation.fired)
         rows = editor.visibleRowsForRendering(snapshot: doc.children)
         #expect(rows.contains(where: { $0.id == targetChild.id }))
+    }
+
+    /// Two editor views can share one page's state for a moment, as when the
+    /// host rebuilds the view: folding must hide the rows in either of them.
+    @Test func foldingAHeadingHidesItsRowsInEveryEditorSharingTheState() {
+        let leaf = Block.paragraph(text: AttributedString("leaf"))
+        let section = Block.heading(level: .h2, text: AttributedString("Section"), children: [leaf])
+        let doc = Document(id: DocumentID("test"), children: [section])
+        let state = EditorState()
+        let first = EditorView(document: doc, state: state, host: TestHost())
+        let second = EditorView(document: doc, state: state, host: TestHost())
+        first.installUndoApply()
+        second.installUndoApply()
+        for editor in [first, second] {
+            #expect(editor.visibleRowsForRendering(snapshot: doc.children).map(\.id) == [section.id, leaf.id])
+        }
+
+        first.toggleSectionExpansion(section)
+
+        for editor in [first, second] {
+            #expect(editor.visibleRowsForRendering(snapshot: doc.children).map(\.id) == [section.id])
+        }
+
+        first.toggleSectionExpansion(section)
+
+        for editor in [first, second] {
+            #expect(editor.visibleRowsForRendering(snapshot: doc.children).map(\.id) == [section.id, leaf.id])
+        }
     }
 
     @Test func turnIntoToggleStartsClosed() {

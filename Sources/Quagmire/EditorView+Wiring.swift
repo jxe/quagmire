@@ -432,12 +432,6 @@ extension EditorView {
                 layoutCache.invalidateStructure()
             }
         ))
-
-        // Expand/collapse changes a block's visibility — drop the cached
-        // visible-row layout so the next gesture tick rebuilds it.
-        state.onStructureChange = { [weak layoutCache] in
-            layoutCache?.invalidateStructure()
-        }
     }
 
     /// The active NSTextView when one's frontmost — wraps the macOS-only

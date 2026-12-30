@@ -96,8 +96,7 @@ public final class EditorState {
     // Page-local view state. Toggles default closed; ordinary
     // headings default expanded. None of this is persisted to the document.
     //
-    // The `didSet` observers call `structureDidChange()` so the editor's
-    // layout cache can drop its cached `[VisibleRow]` and `EditorView.body`
+    // The `didSet` observers call `structureDidChange()` so `EditorView.body`
     // retains an observable dependency on the visible tree. Expand/collapse
     // changes which blocks are visible and thus which slots a drag/pinch can
     // land in. Set mutations like `.insert(_:)` route through Swift's
@@ -109,21 +108,11 @@ public final class EditorState {
         didSet { structureDidChange() }
     }
 
-    /// Observed by the parent editor row projection. The expansion sets can
-    /// otherwise disappear from SwiftUI's dependency graph when a body pass
-    /// gets all of its visible rows from `BlockLayoutCache` without invoking
-    /// the collapse predicate.
+    /// Observed by the parent editor row projection, so any fold or unfold
+    /// re-renders it whichever expansion sets that body pass happened to read.
     private(set) var structureRevision: UInt64 = 0
 
-    /// Fired when state that affects the visible-row layout changes
-    /// (heading/toggle expand/collapse). Wired by `EditorView`
-    /// at mount; the editor invalidates its `BlockLayoutCache`'s
-    /// structural-row cache from here.
-    @ObservationIgnored
-    internal var onStructureChange: (() -> Void)? = nil
-
     private func structureDidChange() {
-        onStructureChange?()
         structureRevision &+= 1
     }
 
