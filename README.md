@@ -747,3 +747,11 @@ under the row without moving the text. `.callouts([EditorCallout])` lets a host
 draw a quote it recognizes as a tinted callout with its own symbol and trailing
 controls (such as a Run button), and offer it in Turn Into. Both are host-owned
 presentation: the document, its undo history and serialization never see them.
+
+## Code blocks
+
+`.codeBlocks(highlight:drawing:)` lets a host color a code block's source, and draw its own
+view in place of it, such as what a live query answers. The stored block stays code, so
+another host shows its source. The drawn view may hold buttons and text fields; the editor's
+keys stay out of a text field that has focus. A host that wants the source shown or edited
+draws that too, and writes it back with `document.transaction(name:)` and `document.mutate`.

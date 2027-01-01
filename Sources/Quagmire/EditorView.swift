@@ -42,6 +42,8 @@ public struct EditorView: View {
     var editorBulletMarkers: [EditorBulletMarker] = []
     var editorPeers: [EditorPeer] = []
     var editorCallouts: [EditorCallout] = []
+    var codeHighlight: @MainActor (String, String?) -> AttributedString? = { _, _ in nil }
+    var codeDrawing: @MainActor (Block) -> AnyView? = { _ in nil }
     var tintsPeerRows = false
 
     // View-shaped @State that doesn't move into EditorState because it's tied to
@@ -962,6 +964,7 @@ public struct EditorView: View {
             calloutTint: callout(for: block)?.tint,
             calloutDone: callout(for: block)?.isDone(block) ?? false,
             calloutToggles: callout(for: block)?.toggles ?? false,
+            isCodeDrawnByHost: codeDrawing(for: block) != nil,
             isExpanded: isSectionExpanded(block),
             isDropTarget: state.dropOntoBlockID == block.id,
             isActionMenuTarget: isActionMenuTarget,
@@ -1077,6 +1080,8 @@ public struct EditorView: View {
                 guard let current = document.find(block.id), let callout = callout(for: current) else { return nil }
                 return callout.detail(for: current)
             },
+            codeDrawing: { document.find(block.id).flatMap { codeDrawing(for: $0) } },
+            codeHighlight: codeHighlight,
             onCalloutToggle: { toggleCallout(block.id) }
         )
         #if os(macOS)

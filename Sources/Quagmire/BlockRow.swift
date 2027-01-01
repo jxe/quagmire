@@ -24,6 +24,8 @@ struct BlockRowModel: Equatable {
     var calloutDone = false
     /// Its symbol is a button (`EditorCallout.toggle`).
     var calloutToggles = false
+    /// The host draws this code block (`EditorView.codeBlocks`).
+    var isCodeDrawnByHost = false
     let isExpanded: Bool
     let isDropTarget: Bool
     let isActionMenuTarget: Bool
@@ -302,7 +304,8 @@ struct BlockRow: View, Equatable {
                 }
             )
             #endif
-            .accessibilityElement(children: .ignore)
+            // A host's drawing keeps its own controls reachable.
+            .accessibilityElement(children: model.isCodeDrawnByHost ? .contain : .ignore)
             .accessibilityIdentifier(accessibilityID)
             .accessibilityLabel(accessibilityLabelText)
             .accessibilityValue(isReorderingThisBlock ? "reorder-source" : "")
@@ -352,7 +355,13 @@ struct BlockRow: View, Equatable {
             }
 
         case .code(let source, let language):
-            codeRow(source: source, language: language)
+            if model.isCodeDrawnByHost, let drawing = actions.codeDrawing() {
+                drawing
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, theme.nonListLeading(depth: depth))
+            } else {
+                codeRow(source: source, language: language)
+            }
 
         case .divider:
             dividerRow()
@@ -610,7 +619,7 @@ struct BlockRow: View, Equatable {
                     .foregroundStyle(theme.mutedForeground)
                     .padding(.bottom, 8)
             }
-            Text(source)
+            Text(actions.codeHighlight(source, language) ?? AttributedString(source))
                 .font(theme.mono())
                 .foregroundStyle(theme.foreground)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -862,6 +871,8 @@ struct BlockRowActions {
     var bulletMarkerPopoverContent: () -> AnyView = { AnyView(EmptyView()) }
     var calloutTrailing: () -> AnyView = { AnyView(EmptyView()) }
     var calloutDetail: () -> AnyView? = { nil }
+    var codeDrawing: () -> AnyView? = { nil }
+    var codeHighlight: @MainActor (String, String?) -> AttributedString? = { _, _ in nil }
     var onCalloutToggle: () -> Void = {}
 }
 
