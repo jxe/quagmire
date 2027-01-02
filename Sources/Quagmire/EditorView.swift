@@ -1465,8 +1465,12 @@ public struct EditorView: View {
         }
     }
 
-    private func handleTapBelowRows(at point: CGPoint) {
-        guard state.editingBlock == nil else { return }
+    func handleTapBelowRows(at point: CGPoint) {
+        // With the host's content between a title and its empty text, a tap there is for the text even
+        // while the title is being edited: what is typed next must not land in the title.
+        if let editing = state.editingBlock {
+            guard belowTitle != nil, isPageTitleID(editing), lastVisibleBlock()?.id == editing else { return }
+        }
         // Visible-flat last block: walk visible-flat in reverse to find a row
         // with a known frame. Tap-below-rows always appends at the document
         // root, so we use top-level children's count.

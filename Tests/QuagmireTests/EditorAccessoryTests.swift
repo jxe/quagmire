@@ -70,6 +70,19 @@ struct EditorAccessoryTests {
         #expect(state.editingBlock == nil && document.children == [title])
     }
 
+    @Test func aTapBelowATitleBeingEditedStartsTheText() {
+        func caretStaysInTitle(contentBelow: Bool) -> Bool {
+            let title = Block.heading(level: 1, text: AttributedString("Title"))
+            let document = Document(id: DocumentID("tapped"), children: [title]), state = EditorState()
+            let plain = EditorView(document: document, state: state, host: AccessoryHost())
+            let editor = contentBelow ? plain.belowTitle { Text("Likes") } : plain
+            editor.transferFocus(to: .editor(title.id, initialCursor: nil))
+            editor.handleTapBelowRows(at: CGPoint(x: 10, y: 500))
+            return state.editingBlock == title.id
+        }
+        #expect(!caretStaysInTitle(contentBelow: true) && caretStaysInTitle(contentBelow: false))
+    }
+
     @Test func backspaceKeepsATitleWithContentBelowItApart() {
         let title = Block.heading(level: 1, text: AttributedString("")), first = Block.paragraph(text: AttributedString("Text"))
         let document = Document(id: DocumentID("kept-title"), children: [title, first])
