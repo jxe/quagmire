@@ -225,8 +225,8 @@ struct BlockRow: View, Equatable {
     var body: some View {
         let externalURLs = collectExternalURLs(in: block.text)
         return content
-            .padding(.top, BlockSpacing.intrinsicTopPadding(block))
-            .padding(.bottom, BlockSpacing.intrinsicBottomPadding(block))
+            .padding(.top, BlockSpacing.intrinsicTopPadding(block, isDrawnByHost: model.isCodeDrawnByHost))
+            .padding(.bottom, BlockSpacing.intrinsicBottomPadding(block, isDrawnByHost: model.isCodeDrawnByHost))
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 if model.isCurrentFindMatch {
@@ -324,7 +324,7 @@ struct BlockRow: View, Equatable {
                             && !(block.isHeading && !isPageTitle)
                             ? 1 : 0
                     )
-                    .offset(x: -DragHandle.gutterWidth, y: BlockSpacing.dragHandleYOffset(block))
+                    .offset(x: -DragHandle.gutterWidth, y: BlockSpacing.dragHandleYOffset(block, isDrawnByHost: model.isCodeDrawnByHost))
                     .allowsHitTesting(false)
             }
     }

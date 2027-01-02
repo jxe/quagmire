@@ -44,6 +44,7 @@ public struct EditorView: View {
     var editorCallouts: [EditorCallout] = []
     var codeHighlight: @MainActor (String, String?) -> AttributedString? = { _, _ in nil }
     var codeDrawing: @MainActor (Block) -> AnyView? = { _ in nil }
+    var codeControl: @MainActor (Block) -> AnyView? = { _ in nil }
     var tintsPeerRows = false
     var belowTitle: AnyView?
 
@@ -501,7 +502,7 @@ public struct EditorView: View {
                     if case let .block(id) = accessory.anchor, accessory.isExpanded.wrappedValue { return id }
                     return nil
                 }),
-                accessoryLaneWidth: hasPeers || editorAccessories.contains { if case .block = $0.anchor { return true }; return false } ? 32 : 0,
+                accessoryLaneWidth: hasPeers || hasCodeControls(in: visibleRows) || editorAccessories.contains { if case .block = $0.anchor { return true }; return false } ? 32 : 0,
                 rowMarker: { laneMarkers(at: $0) },
                 rowAccessory: { id in
                     guard let content = contentBelow(id) else { return accessoryDetails(at: .block(id)) }

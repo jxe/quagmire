@@ -405,7 +405,8 @@ enum BlockSpacing {
     /// Negative values are allowed: SwiftUI honors negative padding, and it's the only way to
     /// pull the row frame *inside* the font's built-in leading (cap-top buffer / descender
     /// buffer). See `intrinsicTopPadding` / `intrinsicBottomPadding`.
-    static func intrinsicTopPadding(_ block: Block) -> CGFloat {
+    static func intrinsicTopPadding(_ block: Block, isDrawnByHost: Bool = false) -> CGFloat {
+        if isDrawnByHost { return drawnCodePadding }
         switch block.kind {
         case .bullet, .numbered, .todo, .documentLink, .toggle: return 5
         case .code: return 16
@@ -414,7 +415,8 @@ enum BlockSpacing {
         }
     }
 
-    static func intrinsicBottomPadding(_ block: Block) -> CGFloat {
+    static func intrinsicBottomPadding(_ block: Block, isDrawnByHost: Bool = false) -> CGFloat {
+        if isDrawnByHost { return drawnCodePadding }
         switch block.kind {
         case .bullet, .numbered, .todo, .documentLink, .toggle: return 5
         case .code: return 16
@@ -422,6 +424,12 @@ enum BlockSpacing {
         default: return 3
         }
     }
+
+    /// Above and below a code block the host draws, as for a paragraph.
+    static let drawnCodePadding: CGFloat = 3
+    /// Level with the first line of code in a box with 12pt of padding. It is the same whatever is
+    /// drawn, so that a control there stays put when it changes the drawing.
+    static let drawnCodeHandleYOffset: CGFloat = 9.5
 
     /// Y offset applied to the drag handle so its grip-dots-center lands on the
     /// first line's visual center. The handle's frame is 28pt tall with the
@@ -430,7 +438,8 @@ enum BlockSpacing {
     /// block kind. Body-font blocks (paragraph/quote/list items) only differ
     /// in `intrinsicTopPadding`; headings start at the row top but have larger
     /// fonts; code lives deep inside its row.
-    static func dragHandleYOffset(_ block: Block) -> CGFloat {
+    static func dragHandleYOffset(_ block: Block, isDrawnByHost: Bool = false) -> CGFloat {
+        if isDrawnByHost { return drawnCodeHandleYOffset }
         switch block.kind {
         case .heading: return 2
         case .bullet, .numbered, .todo, .documentLink, .toggle: return 2

@@ -29,6 +29,19 @@ struct EditorCodeBlocksTests {
         #expect(editor.codeHighlight("x", "view") == AttributedString("x"))
         #expect(document.children == [view, other, quote])
     }
+
+    @Test func onlyADrawnBlockHasAControl() {
+        let view = Block.code(source: "<Text>Hi</Text>", language: "view")
+        let other = Block.code(source: "let x = 1", language: "swift")
+        let document = Document(id: DocumentID("code"), children: [view, other])
+        let editor = EditorView(document: document, state: EditorState(), host: CodeHost()).codeBlocks(drawing: { block in
+            guard case .code(_, "view") = block.kind else { return nil }
+            return AnyView(Text("Drawn"))
+        }, control: { _ in AnyView(Text("Source")) })
+        #expect(editor.codeControl(for: view) != nil)
+        #expect(editor.codeControl(for: other) == nil)
+        #expect(editor.laneMarkers(at: view.id) != nil && editor.laneMarkers(at: other.id) == nil)
+    }
 }
 
 @MainActor private final class CodeHost: EditorHostDefaults {

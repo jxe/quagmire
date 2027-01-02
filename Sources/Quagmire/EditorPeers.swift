@@ -56,8 +56,10 @@ extension EditorView {
     func laneMarkers(at block: BlockID) -> AnyView? {
         let markers = accessoryMarkers(at: .block(block))
         let here = peers(at: block)
-        guard markers != nil || !here.isEmpty else { return nil }
+        let control = document.find(block).flatMap { codeControl(for: $0) }
+        guard control != nil || markers != nil || !here.isEmpty else { return nil }
         return AnyView(VStack(spacing: 4) {
+            if let control { control.frame(width: 28, height: 28).padding(.top, BlockSpacing.drawnCodeHandleYOffset) }
             if let markers { markers }
             if !here.isEmpty { EditorPeerStack(peers: here) }
         })
