@@ -70,6 +70,14 @@ struct EditorAccessoryTests {
         #expect(state.editingBlock == nil && document.children == [title])
     }
 
+    @Test func backspaceKeepsATitleWithContentBelowItApart() {
+        let title = Block.heading(level: 1, text: AttributedString("")), first = Block.paragraph(text: AttributedString("Text"))
+        let document = Document(id: DocumentID("kept-title"), children: [title, first])
+        let editor = EditorView(document: document, state: EditorState(), host: AccessoryHost()).belowTitle { Text("Likes") }
+        #expect(editor.deleteEmptyBlock(title.id) == .handled && editor.deleteEmptyBlock(first.id) == .handled)
+        #expect(document.children == [title, first])
+    }
+
     @Test func externalUndoDoesNotConsumeDocumentHistory() {
         let controller = DocumentUndoController()
         var routed: [Bool] = []

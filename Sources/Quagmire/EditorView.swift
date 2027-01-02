@@ -3232,6 +3232,8 @@ public struct EditorView: View {
     /// removed row's id dies) is asserted directly.
     func deleteEmptyBlock(_ blockID: BlockID) -> KeyPress.Result {
         guard let block = document.find(blockID) else { return .ignored }
+        // The host's content goes with the title, so the title stays one.
+        if contentBelow(blockID) != nil { return .handled }
 
         // Empty + nested row: backspace tries to outdent. If outdent is
         // refused (parent is a heading — heading-containment forbids it),
@@ -3284,6 +3286,8 @@ public struct EditorView: View {
 
         // Non-empty paragraph: merge into the previous text-bearing block.
         guard let previousID, let previous = document.find(previousID) else { return .ignored }
+        // Nor does it take in the text on the other side of that content.
+        if contentBelow(previousID) != nil { return .handled }
         switch previous.kind {
         case .paragraph, .heading, .bullet, .numbered, .todo, .quote, .toggle:
             break
@@ -3377,7 +3381,8 @@ public struct EditorView: View {
 
 public extension EditorView {
     /// Draw `content` between the page's title and its first block. It is the host's, and no part of
-    /// the document: the caret, selection, drags and undo pass over it. A page with no title has none.
+    /// the document: the caret, selection, drags and undo pass over it. A page with no title has none,
+    /// so Backspace neither makes the title a paragraph nor joins the first one to it.
     /// A page that has it doesn't open with a caret when it holds only its title.
     func belowTitle<Content: View>(@ViewBuilder _ content: () -> Content) -> Self {
         var copy = self
