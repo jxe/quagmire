@@ -50,6 +50,26 @@ struct EditorAccessoryTests {
         #expect(cache.frame(of: "b")?.minY == 130)
     }
 
+    @Test func contentBelowTheTitleGoesOnlyThereAndIsNoPartOfTheDocument() {
+        let title = Block.heading(level: 1, text: AttributedString("Title")), first = Block.paragraph(text: AttributedString("First"))
+        let document = Document(id: DocumentID("below-title"), children: [title, first])
+        let editor = EditorView(document: document, state: EditorState(), host: AccessoryHost())
+        #expect(editor.contentBelow(title.id) == nil)
+        let drawn = editor.belowTitle { Text("Likes") }
+        #expect(drawn.contentBelow(title.id) != nil && drawn.contentBelow(first.id) == nil)
+        #expect(document.children == [title, first])
+
+        let untitled = Document(id: DocumentID("untitled"), children: [first])
+        #expect(EditorView(document: untitled, state: EditorState(), host: AccessoryHost()).belowTitle { Text("Likes") }.contentBelow(first.id) == nil)
+    }
+
+    @Test func aPageWithContentBelowItsTitleOpensWithoutACaret() {
+        let title = Block.heading(level: 1, text: AttributedString("Title"))
+        let document = Document(id: DocumentID("title-only"), children: [title]), state = EditorState()
+        EditorView(document: document, state: state, host: AccessoryHost()).belowTitle { Text("Likes") }.startTypingInTitleOnlyPage()
+        #expect(state.editingBlock == nil && document.children == [title])
+    }
+
     @Test func externalUndoDoesNotConsumeDocumentHistory() {
         let controller = DocumentUndoController()
         var routed: [Bool] = []

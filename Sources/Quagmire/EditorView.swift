@@ -45,6 +45,7 @@ public struct EditorView: View {
     var codeHighlight: @MainActor (String, String?) -> AttributedString? = { _, _ in nil }
     var codeDrawing: @MainActor (Block) -> AnyView? = { _ in nil }
     var tintsPeerRows = false
+    var belowTitle: AnyView?
 
     // View-shaped @State that doesn't move into EditorState because it's tied to
     // SwiftUI/UIKit lifecycle (FocusState must live on a View; row-frame cache
@@ -502,7 +503,13 @@ public struct EditorView: View {
                 }),
                 accessoryLaneWidth: hasPeers || editorAccessories.contains { if case .block = $0.anchor { return true }; return false } ? 32 : 0,
                 rowMarker: { laneMarkers(at: $0) },
-                rowAccessory: { accessoryDetails(at: .block($0)) },
+                rowAccessory: { id in
+                    guard let content = contentBelow(id) else { return accessoryDetails(at: .block(id)) }
+                    return AnyView(VStack(alignment: .leading, spacing: 0) {
+                        content.frame(maxWidth: .infinity, alignment: .leading)
+                        accessoryDetails(at: .block(id))
+                    })
+                },
                 rowTint: { peerTint(at: $0) },
                 rowBubble: { peerBubbles(at: $0) },
                 actions: surfaceActions
@@ -1474,10 +1481,11 @@ public struct EditorView: View {
 
     /// A page that holds only its title (a page just made with Cmd-K or New
     /// Page) opens with a caret on an empty line under the title, so the
-    /// keyboard can start typing the body straight away. Any other page opens
+    /// keyboard can start typing the body straight away. Any other page, or one
+    /// with something of the host's below its title, opens
     /// in navigation mode with nothing selected.
     func startTypingInTitleOnlyPage() {
-        guard state.cursor == nil, state.editingBlock == nil else { return }
+        guard belowTitle == nil, state.cursor == nil, state.editingBlock == nil else { return }
         var editable: [Block] = []
         document.walk { block, _, _ in
             if !document.isRegionBlock(block.id) { editable.append(block) }
@@ -3365,4 +3373,18 @@ public struct EditorView: View {
     func canChangeIndent(ids: [BlockID], by delta: Int) -> Bool {
         indentPlan(ids: ids, by: delta) != nil
     }
+}
+
+public extension EditorView {
+    /// Draw `content` between the page's title and its first block. It is the host's, and no part of
+    /// the document: the caret, selection, drags and undo pass over it. A page with no title has none.
+    /// A page that has it doesn't open with a caret when it holds only its title.
+    func belowTitle<Content: View>(@ViewBuilder _ content: () -> Content) -> Self {
+        var copy = self
+        copy.belowTitle = AnyView(content())
+        return copy
+    }
+
+    /// The host's content that goes below this block, if it is the page's title.
+    internal func contentBelow(_ id: BlockID) -> AnyView? { isPageTitleID(id) ? belowTitle : nil }
 }

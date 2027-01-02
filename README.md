@@ -748,6 +748,14 @@ draw a quote it recognizes as a tinted callout with its own symbol and trailing
 controls (such as a Run button), and offer it in Turn Into. Both are host-owned
 presentation: the document, its undo history and serialization never see them.
 
+## Content around the text
+
+`.belowTitle { }` draws a host's view between the page's title and its first block, and the
+`pageFooter` of `EditorView`'s initializer one below the last. Neither is part of the document: the
+caret, selection, drags and undo pass over them. A page with content below its title opens without a
+caret even when it holds only the title. Clicking the space right under the last row still starts a
+paragraph there, above the footer.
+
 ## Code blocks
 
 `.codeBlocks(highlight:drawing:)` lets a host color a code block's source, and draw its own
